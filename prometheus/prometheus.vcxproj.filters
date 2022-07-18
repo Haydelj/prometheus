@@ -1,0 +1,98 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClInclude Include="stdafx.hpp" />
+    <ClInclude Include="tiny_dng_writer.h">
+      <Filter>io</Filter>
+    </ClInclude>
+    <ClInclude Include="tiny_dng_loader.h">
+      <Filter>io</Filter>
+    </ClInclude>
+    <ClInclude Include="stb_image.h">
+      <Filter>io</Filter>
+    </ClInclude>
+    <ClInclude Include="stb_image_write.h">
+      <Filter>io</Filter>
+    </ClInclude>
+    <ClInclude Include="path-tracer.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="aabb.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="bvh.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="mesh.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="random-number-generator.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="camera.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="intersect.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="triangle.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="ray.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="scene.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="interaction.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="textures.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="stbi.cpp">
+      <Filter>io</Filter>
+    </ClCompile>
+    <ClCompile Include="path-tracer.cpp">
+      <Filter>rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="aabb.cpp">
+      <Filter>rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="bvh.cpp">
+      <Filter>rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="mesh.cpp">
+      <Filter>rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="random-number-generator.cpp">
+      <Filter>rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="camera.cpp">
+      <Filter>rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="triangle.cpp">
+      <Filter>rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="scene.cpp">
+      <Filter>rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="interaction.cpp">
+      <Filter>rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="textures.cpp">
+      <Filter>rendering</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="io">
+      <UniqueIdentifier>{9894a508-af93-431b-addc-e1300c4671bd}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="rendering">
+      <UniqueIdentifier>{60d8cc42-f8e0-4183-859a-7e1ef58cbd71}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,36 @@
+#pragma once
+#include "stdafx.hpp"
+
+#include "ray.hpp"
+#include "random-number-generator.hpp"
+
+class Camera
+{
+public:
+	glm::vec2 sensor_size;
+	glm::uvec2 sensor_res;
+	std::vector<glm::vec3> frame_buffer;
+
+private:
+	float _focal_depth, _focal_length, _aperture_stops, _iso;
+	glm::vec2 _effective_aperture_size, _focal_plane_size;
+	glm::vec3 _position, _x, _y, _z;
+
+public:
+	Camera(glm::uvec2 sensor_res, glm::vec2 sensor_size, float focal_length, float aperture_stops);
+
+	void look_at(const glm::vec3& position, const glm::vec3& target, const glm::vec3& up);
+	void set_focal_length(float focal_length);
+	void set_aperature(float aperture_stops);
+	void set_iso(float iso) { _iso = iso; }
+
+	void denoise();
+
+	Ray generate_ray(const glm::uvec2& pixel_pos, RandomNumberGenerator& rng, bool sample = true, bool sample_aperature = true);
+
+	static glm::vec3 sensor_response(uint lambda);
+
+	void set_sensor_res(const glm::uvec2& sensor_res) { this->sensor_res = sensor_res; frame_buffer.resize(sensor_res.x * sensor_res.y); }
+	void copy_frame_buffer(uint8_t* target);
+};
+
