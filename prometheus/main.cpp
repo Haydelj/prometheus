@@ -6,7 +6,7 @@ constexpr uint size = 512;
 constexpr uint width = size * 3;
 constexpr uint height = size * 2;
 
-Scene scene("./res/", "ico.obj");
+Scene scene("./res/", "cornell-scene.obj");
 Camera camera({width, height}, {36.0f, 24.0f}, 50.0f, 1.4f);
 PathTracer path_tracer(&scene, &camera);
 
@@ -209,7 +209,7 @@ void draw()
 		
 		path_tracer.ray_cast = false;
 		path_tracer.set_max_bounces(16);
-		path_tracer.set_samples_per_pixel(16);
+		path_tracer.set_samples_per_pixel(64);
 
 		path_tracer.render();
 		render_state = 2;

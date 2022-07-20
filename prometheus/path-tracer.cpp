@@ -133,17 +133,21 @@ void PathTracer::_trace_pixel(uint x, uint y)
 				SurfaceInteraction interaction = _scene->gen_interaction(hit);
 				if(nee_weight < 1.0f) radiance += (1.0f - nee_weight) * throughput * interaction.sample_radiance(lambda);
 
-				nee_weight = 0.0f;
+				nee_weight = 1.0f;
 
 				glm::vec3 wi;
 				if(nee_weight > 0.0f)
 				{
-					Hit light_hit;
+					Hit light_hit; 
 					float light_prob = _scene->sample_mesh_light(pos, rng, light_hit, wi);
-					Ray light_ray(pos, ray.t_min, wi, light_hit.t);
+					Ray light_ray(pos, ray.t_min, wi, light_hit.t); uint light_id = light_hit.id;
+					light_hit.t = light_ray.t_max;
 					intersect(light_ray, *_scene->mesh.bvh, _scene->mesh, light_hit);
-					SurfaceInteraction light_interaction = _scene->gen_interaction(light_hit);
-					radiance += throughput * nee_weight * light_prob * interaction.evaluate_bsdf(wo, wi, lambda) * light_interaction.sample_radiance(lambda);
+					if(light_id == light_hit.id)
+					{
+						SurfaceInteraction light_interaction = _scene->gen_interaction(light_hit);
+						radiance += throughput * nee_weight * light_prob * interaction.evaluate_bsdf(wo, wi, lambda) * light_interaction.sample_radiance(lambda);
+					}
 				}
 
 				throughput *= interaction.sample_bsdf(wo, lambda, rng, wi);
@@ -154,7 +158,7 @@ void PathTracer::_trace_pixel(uint x, uint y)
 			}
 			else
 			{
-				radiance += throughput * _scene->sample_background(ray.d, lambda);
+				//radiance += throughput * _scene->sample_background(ray.d, lambda);
 				break;
 			}
 		}

@@ -257,21 +257,21 @@ bool Scene::load_mtl(const char* file_path)
 	for(uint i = 0; i < mesh.material_indices.size(); ++i)
 		mesh.material_indices[i] = material_reassignment_map[mesh.material_indices[i]];
 
-	float cumulative_area = 0.0f;
+	mesh_light_area = 0.0f;
 	for(uint i = 0; i < mesh.material_indices.size(); ++i)
 	{
 		if(materials[mesh.material_indices[i]].emission_index) //zero coresponds to zero vector luminance
 		{
-			mesh_light_cdf.push_back(cumulative_area);
+			mesh_light_cdf.push_back(mesh_light_area);
 			glm::uvec3 vi = mesh.vertex_indices[i];
 			Triangle tri(mesh.vertices[vi[0]], mesh.vertices[vi[1]], mesh.vertices[vi[2]]);
-			cumulative_area += tri.area();
+			mesh_light_area += tri.area();
 			mesh_light_indices.push_back(i);
 		}
 	}
 
 	for(uint i = 0; i < mesh_light_cdf.size(); ++i)
-		mesh_light_cdf[i] /= cumulative_area;
+		mesh_light_cdf[i] /= mesh_light_area;
 
 	printf("Loaded: %s \n", file_path);
 
@@ -297,7 +297,7 @@ float Scene::sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng,
 
 	glm::uvec3 vi = mesh.vertex_indices[hit.id];
 	Triangle tri(mesh.vertices[vi[0]], mesh.vertices[vi[1]], mesh.vertices[vi[2]]);
-	glm::vec3 gn = glm::cross(tri.vrts[1] - tri.vrts[0], tri.vrts[2] - tri.vrts[0]);
+	glm::vec3 gn = glm::normalize(glm::cross(tri.vrts[1] - tri.vrts[0], tri.vrts[2] - tri.vrts[0]));
 	glm::vec3 spos = tri.vrts[0] * hit.bc[0] + tri.vrts[1] * hit.bc[1] + tri.vrts[2] * (1.0f - hit.bc[0] - hit.bc[1]);
 	glm::vec3 dir = spos - pos;
 
@@ -309,7 +309,25 @@ float Scene::sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng,
 	hit.ff = prob <= 0.0f;
 	if(hit.ff) prob = -prob;
 
-	return prob;
+	return prob * mesh_light_area * (1.0f / (PI_F * 2.0f));
+}
+
+static void fix_normal(const glm::vec3& d, glm::vec3& n)
+{
+	constexpr float EPS_NORMAL_CORRECTION = 0.01f;
+	float dot = glm::dot(d, n);
+	if(dot <= -EPS_NORMAL_CORRECTION)
+	{
+	}
+	else
+	{
+		//shading normal is close to or below the surface.
+		glm::vec3 tmp = n - glm::dot(d, n) * d;
+		float numer = fast_sqrtf(1.0f - EPS_NORMAL_CORRECTION * EPS_NORMAL_CORRECTION);
+		float denom = fast_sqrtf(glm::dot(tmp, tmp));
+		n = EPS_NORMAL_CORRECTION * d;
+		n += (numer * denom) * tmp;
+	}
 }
 
 SurfaceInteraction Scene::gen_interaction(const Hit& hit)

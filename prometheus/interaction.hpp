@@ -14,6 +14,7 @@ struct SurfaceInteraction
 	glm::vec3 albedo;
 	float roughness;
 	float metalness;
+
 	uint model;
 
 	float sample_radiance(uint lambda) const;

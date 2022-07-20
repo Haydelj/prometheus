@@ -2,6 +2,7 @@
 
 inline static float f_schlick(const glm::vec3& n, const glm::vec3& wo, float r0)
 {
+	//return 0.0f;
 	float NdotV = glm::dot(n, wo);
 	return r0 + (1.0f - r0) * powf(1.0f - NdotV, 5.0f);
 }
@@ -10,7 +11,6 @@ inline static float f_schlick_ior(const glm::vec3& n, const glm::vec3& wo, float
 {
 	float r0 = (ior0 - ior1) / (ior0 + ior1);
 	r0 = r0 * r0;
-
 	return f_schlick(n, wo, r0);
 	//float ndotv = glm::dot(N, V);
 	//return r0 + (1.0f - r0) * std::powf(1.0f - glm::dot(N, V), 5.0f);
@@ -54,6 +54,28 @@ static glm::mat3 gen_arbitrary_basis(const glm::vec3& normal)
 	return glm::mat3(tan, bitan, normal);
 }
 
+//====================================================================
+float SmithGGXMasking(glm::vec3 n, glm::vec3 wi, glm::vec3 wo, float a2)
+{
+	float dotNL = glm::dot(n, wi);
+	float dotNV = glm::dot(n, wo);
+	float denomC = fast_sqrtf(a2 + (1.0f - a2) * dotNV * dotNV) + dotNV;
+
+	return 2.0f * dotNV / denomC;
+}
+
+//====================================================================
+float SmithGGXMaskingShadowing(glm::vec3 n, glm::vec3 wi, glm::vec3 wo, float a2)
+{
+	float dotNL = glm::dot(n, wi);
+	float dotNV = glm::dot(n, wo);
+
+	float denomA = dotNV * fast_sqrtf(a2 + (1.0f - a2) * dotNL * dotNL);
+	float denomB = dotNL * fast_sqrtf(a2 + (1.0f - a2) * dotNV * dotNV);
+
+	return 2.0f * dotNL * dotNV / (denomA + denomB);
+}
+
 inline static glm::vec3 ggx_sample_hemisphere(const glm::vec3& wo, float alpha, RandomNumberGenerator& rng)
 {
 	//random numbers
@@ -69,7 +91,7 @@ inline static glm::vec3 ggx_sample_hemisphere(const glm::vec3& wo, float alpha, 
 	// sample point with polar coordinates (r, phi)
 	float a = 1.0f / (1.0f + swo.z);
 	float r = fast_sqrtf(u1);
-	float phi = (u2 < a) ? u2 / a * PI_F : PI_F + (u2 - a) / (1.0f - a) * PI_F;
+	float phi = (u2 < a) ? (u2 / a) * PI_F : PI_F + (u2 - a) / (1.0f - a) * PI_F;
 	float p1 = r * std::cos(phi);
 	float p2 = r * std::sin(phi) * ((u2 < a) ? 1.0f : swo.z);
 
@@ -102,14 +124,12 @@ float SurfaceInteraction::sample_bsdf(const glm::vec3& wo, uint lambda, RandomNu
 	glm::mat3 tbn = gen_arbitrary_basis(n);
 
 	float r0 = glm::mix(0.04f, 0.8f, metalness);
-	float f = 0.0f; //f_schlick(n, wo, 1.0f);
-	if(rng.randf() > f)
+	float f = f_schlick(n, wo, r0);
+	if(rng.randf() < f)
 	{
 		float a = roughness;
-		glm::mat3 itbn = glm::inverse(tbn);
-		glm::vec3 ts_wo = itbn * wo;
-		glm::vec3 wm = ggx_sample_hemisphere(ts_wo, a, rng);
-		wi = glm::reflect(wm, wo);
+		glm::mat3 itbn = glm::transpose(tbn);
+		wi = tbn * ggx_sample_hemisphere(itbn * wo, a, rng);
 		if(glm::dot(n, wi) > 0.0f) 
 		{
 			glm::vec3 sc = glm::mix(glm::vec3(1.0f), albedo, metalness);
@@ -131,7 +151,7 @@ float SurfaceInteraction::evaluate_bsdf(const glm::vec3& wo, const glm::vec3& wi
 	glm::vec3 bias(bias_r[li], bias_g[li], bias_b[li]);
 
 	glm::vec3 dc = glm::mix(albedo, glm::vec3(0.0f), metalness);
-	float diff = glm::dot(dc, bias) * glm::max(0.0f, glm::dot(n, wi)) * (0.5f / PI_F);
+	float diff = glm::dot(dc, bias) * glm::max(0.0f, glm::dot(n, wi));
 
 	float a = roughness;
 	glm::vec3 sc = glm::mix(glm::vec3(1.0f), albedo, metalness);

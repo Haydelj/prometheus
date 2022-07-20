@@ -24,6 +24,7 @@ public:
 	std::vector<SurfaceMaterial> materials;
 
 private:
+	float mesh_light_area;
 	std::vector<float> mesh_light_cdf;
 	std::vector<uint> mesh_light_indices;
 
