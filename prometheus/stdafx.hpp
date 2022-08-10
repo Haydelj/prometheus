@@ -7,9 +7,12 @@
 #define _new new
 #endif
 
+#include "tiny_dng_loader.h"
 #include "tiny_dng_writer.h"
-#include "stb_image_write.h"
+
+//stb image
 #include "stb_image.h"
+#include "stb_image_write.h"
 
 #include "GLM/glm.hpp"
 #include <glm/gtx/quaternion.hpp>
@@ -26,6 +29,22 @@
 #include <fstream>
 #include <iostream>
 #include <thread>
+
+#include <mmintrin.h>  //MMX
+#include <xmmintrin.h> //SSE
+#include <emmintrin.h> //SSE2
+#include <pmmintrin.h> //SSE3
+#include <tmmintrin.h> //SSSE3
+#include <smmintrin.h> //SSE4.1
+#include <nmmintrin.h> //SSE4.2
+#include <ammintrin.h> //SSE4A
+#include <wmmintrin.h> //AES
+#include <immintrin.h> //AVX, AVX2, FMA
+
+//windows threading
+#include <windows.h>
+#include <tchar.h>
+#include <strsafe.h>
 
 typedef unsigned int uint;
 

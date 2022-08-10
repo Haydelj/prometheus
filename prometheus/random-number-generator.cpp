@@ -74,3 +74,13 @@ glm::vec3 RandomNumberGenerator::cos_sample_hemisphere()
 
 	return glm::vec3(x, y, fast_sqrtf(1.0f - rand.x));
 }
+
+glm::vec3 RandomNumberGenerator::sample_sphere()
+{
+	glm::vec3 r;
+	do
+	{
+		r = randv3();
+	} while (glm::length2(r) < 0.001f);
+	return glm::normalize(r);
+}

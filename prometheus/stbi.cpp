@@ -1,3 +1,9 @@
+#define TINY_DNG_WRITER_IMPLEMENTATION
+#define TINY_DNG_LOADER_IMPLEMENTATION
+
+#include "tiny_dng_loader.h"
+#include "tiny_dng_writer.h"
+
 //stb image
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_IMPLEMENTATION

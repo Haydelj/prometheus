@@ -23,6 +23,8 @@ public:
 	std::vector<Texture> textures;
 	std::vector<SurfaceMaterial> materials;
 
+	char* data;
+
 private:
 	float mesh_light_area;
 	std::vector<float> mesh_light_cdf;

@@ -95,7 +95,7 @@ void Camera::copy_frame_buffer(uint8_t* target)
 	for(uint i = 0; i < frame_buffer.size(); ++i)
 	{
 	#if 1
-		glm::vec3 out = convert_xyz_to_lrgb(frame_buffer[i] * _iso * 0.01f);
+		glm::vec3 out = glm::clamp(convert_xyz_to_lrgb(frame_buffer[i] * _iso * 0.01f), 0.0f, 1.0f);
 		out = glm::max(glm::vec3(0.0f), out - glm::vec3(0.004f));
 		out = (out * (6.2f * out + 0.5f)) / (out * (6.2f * out + 1.7f) + 0.06f);
 	#else
@@ -108,4 +108,88 @@ void Camera::copy_frame_buffer(uint8_t* target)
 		target[index + 2] = (uint8_t)(out[2] * 255.0f + 0.5f);
 		target[index + 3] = (uint8_t)(1.0f * 255.0f + 0.5f);
 	}
+}
+
+void Camera::copy_pixel(uint x, uint y, uint8_t* target)
+{
+	uint i = (y * sensor_res.x + x);
+	glm::vec3 out = glm::clamp(convert_xyz_to_lrgb(frame_buffer[i] * _iso * 0.01f), 0.0f, 1.0f);
+	out = glm::max(glm::vec3(0.0f), out - glm::vec3(0.004f));
+	out = (out * (6.2f * out + 0.5f)) / (out * (6.2f * out + 1.7f) + 0.06f);
+
+	target[0] = (uint8_t)(out[0] * 255.0f + 0.5f);
+	target[1] = (uint8_t)(out[1] * 255.0f + 0.5f);
+	target[2] = (uint8_t)(out[2] * 255.0f + 0.5f);
+	target[3] = (uint8_t)(1.0f * 255.0f + 0.5f);
+}
+
+void Camera::save_frame_buffer(std::string file_name)
+{
+	bool big_endian = false;
+
+	tinydngwriter::DNGImage dng_image;
+	dng_image.SetBigEndian(big_endian);
+
+	dng_image.SetSubfileType(false, false, false);
+	dng_image.SetImageWidth(sensor_res.x);
+	dng_image.SetImageLength(sensor_res.y);
+	dng_image.SetRowsPerStrip(sensor_res.y);
+
+	// SetSamplesPerPixel must be called before SetBitsPerSample()
+	dng_image.SetSamplesPerPixel(3);
+	uint16_t bps[3] = { 16, 16, 16 };
+	dng_image.SetBitsPerSample(3, bps);
+	dng_image.SetOrientation(1);
+	dng_image.SetPlanarConfig(tinydngwriter::PLANARCONFIG_CONTIG);
+	dng_image.SetCompression(tinydngwriter::COMPRESSION_NONE);
+	dng_image.SetPhotometric(tinydngwriter::PHOTOMETRIC_LINEARRAW);
+	dng_image.SetXResolution(1.0);
+	dng_image.SetYResolution(1.0); // fractioal test
+	dng_image.SetResolutionUnit(tinydngwriter::RESUNIT_NONE);
+	dng_image.SetImageDescription("Path Traced Image");
+
+	uint8_t dng_version[4] = {1, 4, 0, 0};
+	dng_image.SetTagByte(tinydngwriter::TIFFTAG_DNG_VERSION, dng_version, 4);
+
+	const char* camera_model = "Prometheus Virtual Camera";
+	dng_image.SetTagString(tinydngwriter::TIFFTAG_UNIQUE_CAMERA_MODEL, camera_model);
+
+	uint16_t d65_exif = 21; uint16_t unknown = 0;
+	dng_image.SetTagShort(tinydngwriter::TIFFTAG_CALIBRATION_ILLUMINANT1, &unknown, 1);
+
+	//CM: ColorMatrix1 (SRATIONAL 3x3)
+	double color_matrix1[9] = { 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0 };
+	dng_image.SetTagSrational(tinydngwriter::TIFFTAG_COLOR_MATRIX1, color_matrix1, 9);
+
+	//CC: CameraCalibration1 (SRATIONAL 3x3)
+	double camera_calibration1[9] = { 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0 };
+	dng_image.SetTagSrational(tinydngwriter::TIFFTAG_CAMERA_CALIBRATION1, camera_calibration1, 9);
+	
+	//AB: AnalogBalance (RATIONAL 3)
+	double analog_balance[3] = { 1.0, 1.0, 1.0 };
+	dng_image.SetTagRational(tinydngwriter::TIFFTAG_ANALOG_BALANCE, analog_balance, 3);
+
+	//AS: Shot NEUTRAL(RATIONAL 3)
+	double as_shot_neutral[3] = { 0.9504, 1.0000, 1.0888 }; //D65 in CIE XYZ
+	dng_image.SetTagRational(tinydngwriter::TIFFTAG_AS_SHOT_NEUTRAL, as_shot_neutral, 3);
+
+	//FM: ForwardMatrix (SRATIONAL 3x3)
+	//double forward_matrix[9] = { 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0 };
+	//dng_image.SetTagSrational(tinydngwriter::TIFFTAG_FORWARD_MATRIX1, forward_matrix, 9);
+
+	std::vector<uint16_t> buf;
+	buf.resize(sensor_res.x * sensor_res.y * 3);
+	for (size_t i = 0; i < sensor_res.x * sensor_res.y; ++i)
+	{
+		buf[3 * i + 0] = static_cast<uint16_t>(frame_buffer[i].r / exp2f(4.5f - 2.474f) * (1 << 16) * _iso * 0.01f);
+		buf[3 * i + 1] = static_cast<uint16_t>(frame_buffer[i].g / exp2f(4.5f - 2.474f) * (1 << 16) * _iso * 0.01f);
+		buf[3 * i + 2] = static_cast<uint16_t>(frame_buffer[i].b / exp2f(4.5f - 2.474f) * (1 << 16) * _iso * 0.01f);
+	}
+	dng_image.SetImageData(reinterpret_cast<uint8_t*>(buf.data()), buf.size() * sizeof(uint16_t));
+
+	tinydngwriter::DNGWriter dng_writer(big_endian);
+	bool ret = dng_writer.AddImage(&dng_image);
+
+	std::string err;
+	ret = dng_writer.WriteToFile(file_name.c_str(), &err);
 }

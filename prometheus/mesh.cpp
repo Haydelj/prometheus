@@ -219,6 +219,7 @@ bool Mesh::load_obj(const char* file_path)
 	printf("Loading: %s\r", file_path);
 
 	std::ifstream is(file_path);
+	if (!is.is_open()) return false;
 	is.seekg(0, std::ios_base::end);
 	std::size_t size = is.tellg();
 	is.seekg(0, std::ios_base::beg);

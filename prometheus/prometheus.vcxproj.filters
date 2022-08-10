@@ -50,12 +50,15 @@
     <ClInclude Include="textures.hpp">
       <Filter>rendering</Filter>
     </ClInclude>
+    <ClInclude Include="volume.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="intersect-opt0.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
-    <ClCompile Include="stbi.cpp">
-      <Filter>io</Filter>
-    </ClCompile>
     <ClCompile Include="path-tracer.cpp">
       <Filter>rendering</Filter>
     </ClCompile>
@@ -85,6 +88,9 @@
     </ClCompile>
     <ClCompile Include="textures.cpp">
       <Filter>rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="stbi.cpp">
+      <Filter>io</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>

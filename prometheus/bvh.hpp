@@ -5,7 +5,7 @@
 
 constexpr uint max_children = 8;
 
-#define BVH_SPLITS 1
+#define BVH_SPLITS 2
 #define BVH_FACTOR (1 << BVH_SPLITS)
 #define USE_PACKED_NODES
 

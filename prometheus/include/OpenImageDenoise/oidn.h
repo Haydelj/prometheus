@@ -1,18 +1,5 @@
-// ======================================================================== //
-// Copyright 2009-2019 Intel Corporation                                    //
-//                                                                          //
-// Licensed under the Apache License, Version 2.0 (the "License");          //
-// you may not use this file except in compliance with the License.         //
-// You may obtain a copy of the License at                                  //
-//                                                                          //
-//     http://www.apache.org/licenses/LICENSE-2.0                           //
-//                                                                          //
-// Unless required by applicable law or agreed to in writing, software      //
-// distributed under the License is distributed on an "AS IS" BASIS,        //
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. //
-// See the License for the specific language governing permissions and      //
-// limitations under the License.                                           //
-// ======================================================================== //
+// Copyright 2009-2021 Intel Corporation
+// SPDX-License-Identifier: Apache-2.0
 
 #pragma once
 
@@ -20,23 +7,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "version.h"
+#include "config.h"
 
-#if defined(__cplusplus)
-extern "C" {
-#endif
+OIDN_API_NAMESPACE_BEGIN
 
-#ifndef OIDN_API
-#if defined(_WIN32) && !defined(OIDN_STATIC_LIB)
-#  define OIDN_API __declspec(dllimport)
-#else
-#  define OIDN_API
-#endif
-#endif
-
-// ----------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
 // Device
-// ----------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
 
 // Device types
 typedef enum
@@ -98,20 +75,26 @@ OIDN_API OIDNError oidnGetDeviceError(OIDNDevice device, const char** outMessage
 // Must be called before first using the device (e.g. creating filters).
 OIDN_API void oidnCommitDevice(OIDNDevice device);
 
-// ----------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
 // Buffer
-// ----------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
 
 // Formats for images and other data stored in buffers
 typedef enum
 {
   OIDN_FORMAT_UNDEFINED = 0,
 
-  // 32-bit single-precision floating point scalar and vector formats
+  // 32-bit single-precision floating-point scalar and vector formats
   OIDN_FORMAT_FLOAT  = 1,
-  OIDN_FORMAT_FLOAT2 = 2,
-  OIDN_FORMAT_FLOAT3 = 3,
-  OIDN_FORMAT_FLOAT4 = 4,
+  OIDN_FORMAT_FLOAT2,
+  OIDN_FORMAT_FLOAT3,
+  OIDN_FORMAT_FLOAT4,
+
+  // 16-bit half-precision floating-point scalar and vector formats
+  OIDN_FORMAT_HALF  = 257,
+  OIDN_FORMAT_HALF2,
+  OIDN_FORMAT_HALF3,
+  OIDN_FORMAT_HALF4,
 } OIDNFormat;
 
 // Access modes for mapping buffers
@@ -140,15 +123,21 @@ OIDN_API void* oidnMapBuffer(OIDNBuffer buffer, OIDNAccess access, size_t byteOf
 // mappedPtr must be a pointer returned by a previous call to oidnMapBuffer.
 OIDN_API void oidnUnmapBuffer(OIDNBuffer buffer, void* mappedPtr);
 
+// Gets a pointer to the buffer data.
+OIDN_API void* oidnGetBufferData(OIDNBuffer buffer);
+
+// Gets the size of the buffer in bytes.
+OIDN_API size_t oidnGetBufferSize(OIDNBuffer buffer);
+
 // Retains the buffer (increments the reference count).
 OIDN_API void oidnRetainBuffer(OIDNBuffer buffer);
 
 // Releases the buffer (decrements the reference count).
 OIDN_API void oidnReleaseBuffer(OIDNBuffer buffer);
 
-// ----------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
 // Filter
-// ----------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
 
 // Progress monitor callback function
 typedef bool (*OIDNProgressMonitorFunction)(void* userPtr, double n);
@@ -181,6 +170,19 @@ OIDN_API void oidnSetSharedFilterImage(OIDNFilter filter, const char* name,
                                        size_t byteOffset,
                                        size_t bytePixelStride, size_t byteRowStride);
 
+// Removes an image parameter of the filter that was previously set.
+OIDN_API void oidnRemoveFilterImage(OIDNFilter filter, const char* name);
+
+// Sets an opaque data parameter of the filter (owned by the user).
+OIDN_API void oidnSetSharedFilterData(OIDNFilter filter, const char* name,
+                                      void* ptr, size_t byteSize);
+
+// Notifies the filter that the contents of an opaque data parameter has been changed.
+OIDN_API void oidnUpdateFilterData(OIDNFilter filter, const char* name);
+
+// Removes an opaque data parameter of the filter that was previously set.
+OIDN_API void oidnRemoveFilterData(OIDNFilter filter, const char* name);
+
 // Sets a boolean parameter of the filter.
 OIDN_API void oidnSetFilter1b(OIDNFilter filter, const char* name, bool value);
 
@@ -209,6 +211,4 @@ OIDN_API void oidnCommitFilter(OIDNFilter filter);
 // Executes the filter.
 OIDN_API void oidnExecuteFilter(OIDNFilter filter);
 
-#if defined(__cplusplus)
-}
-#endif
+OIDN_API_NAMESPACE_END

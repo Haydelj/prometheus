@@ -163,20 +163,31 @@ float SurfaceInteraction::evaluate_bsdf(const glm::vec3& wo, const glm::vec3& wi
 	return f * spec + (1.0f - f) * diff;
 }
 
-/*
-float SurfaceInteraction::sample_bsdf(glm::vec3 wo, uint lambda, RandomNumberGenerator& rng, glm::vec3& wi) const
+
+
+
+
+float VolumeInteraction::sample_radiance(uint lambda) const
 {
 	uint li = lambda - 390;
-	float alb = bias_r[li] * albedo.r + bias_g[li] * albedo.g + bias_b[li] * albedo.b;
-	glm::mat3 tbn = gen_arbitrary_basis(n);
-	wi = tbn * rng.cos_sample_hemisphere();
-	return alb;
+	glm::vec3 bias(bias_r[li], bias_g[li], bias_b[li]);
+
+	return 0.0f;
 }
 
-float SurfaceInteraction::evaluate_bsdf(glm::vec3 wo, glm::vec3 wi, uint lambda) const
+float VolumeInteraction::sample_bsdf(const glm::vec3& wo, uint lambda, RandomNumberGenerator& rng, glm::vec3& wi) const
 {
 	uint li = lambda - 390;
-	float alb = bias_r[li] * albedo.r + bias_g[li] * albedo.g + bias_b[li] * albedo.b;
-	return glm::max(0.0f, glm::dot(n, wi)) * alb;
+	glm::vec3 bias(bias_r[li], bias_g[li], bias_b[li]);
+
+	wi = rng.sample_sphere();
+	return glm::dot(albedo, bias);
 }
-*/
+
+float VolumeInteraction::evaluate_bsdf(const glm::vec3& wo, const glm::vec3& wi, uint lambda) const
+{
+	uint li = lambda - 390;
+	glm::vec3 bias(bias_r[li], bias_g[li], bias_b[li]);
+
+	return glm::dot(albedo, bias) * (1.0f / (4.0f * PI_F));
+}

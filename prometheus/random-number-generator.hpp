@@ -20,6 +20,7 @@ public:
 	uint sample_spectrum();
 	glm::vec2 sample_circle();
 	glm::vec3 cos_sample_hemisphere();
+	glm::vec3 sample_sphere();
 
 private:
 	uint32_t _hash(uint32_t u);

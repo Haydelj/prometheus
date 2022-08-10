@@ -1,5 +1,13 @@
 #include "path-tracer.hpp"
 
+
+typedef struct MyData {
+	int val1;
+	int val2;
+} MYDATA, * PMYDATA;
+
+
+
 PathTracer::PathTracer(Scene* scene, Camera* camera) : _scene(scene), _camera(camera),
 #ifdef _DEBUG
 	_threads(1, nullptr),
@@ -14,15 +22,15 @@ PathTracer::PathTracer(Scene* scene, Camera* camera) : _scene(scene), _camera(ca
 	_render = false;
 	done = true;
 
-	_tile_size = 8u;
-	for(uint y = 0; y < _camera->sensor_res.y; y += _tile_size)
-		for(uint x = 0; x < _camera->sensor_res.x; x += _tile_size)
-			_tiles.emplace_back(x, y);
+	generate_tiles();
 
-	for(uint i = 0; i < _threads.size(); ++i)
+	for (uint i = 0; i < _threads.size(); ++i)
 		_threads[i] = _new std::thread(&PathTracer::_thread_work, this, i);
 
 	_thread_stats.resize(_threads.size());
+
+	packed_nodes = _new PackedBVHNode[_scene->mesh.bvh->nodes.size()];
+	gen_packed_bvh_4(*_scene->mesh.bvh, packed_nodes);
 }
 
 PathTracer::~PathTracer()
@@ -34,14 +42,26 @@ PathTracer::~PathTracer()
 
 	for(std::thread* thread : _threads)
 		delete thread;
+
+	delete[] packed_nodes;
 }
 
 void PathTracer::generate_tiles()
 {
-	_tiles.clear();
-	for(uint y = 0; y < _camera->sensor_res.y; y += _tile_size)
-		for(uint x = 0; x < _camera->sensor_res.x; x += _tile_size)
-			_tiles.emplace_back(x, y);
+	tiles.clear();
+	for(uint y = 0; y < _camera->sensor_res.y; y += TILE_SIZE)
+		for (uint x = 0; x < _camera->sensor_res.x; x += TILE_SIZE)
+		{
+			uint32_t morton = 0x0;
+			for (uint i = 0; i < 16; ++i)
+				morton |= (((x >> i) & 0x1) | (((y >> i) & 0x1) << 1)) << (i * 2);
+
+			tiles.emplace_back(x, y, morton);
+		}
+
+	std::sort(tiles.begin(), tiles.end());
+
+	tile_update_mask.resize(tiles.size(), false);
 }
 
 void PathTracer::render()
@@ -53,154 +73,176 @@ void PathTracer::render()
 	//while(!_done) std::this_thread::yield();
 }
 
-
 void PathTracer::_thread_work(uint thread_index)
 {
-	while(_continuing)
+	while (1)
 	{
-		if(_render)
+		while (!_render)
 		{
-			_thread_stats[thread_index].ray_count = 0;
-			
-			_barrier.arrive_and_wait();
-			_render.store(false, std::memory_order_relaxed);
+			if (!_continuing) return;
+			_mm_pause();
+		}
 
-			uint tile;
-			while((tile = _current_tile.fetch_add(1)) < _tiles.size())
+		if (ray_cast) SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+
+		_barrier.arrive_and_wait();
+		_render = false;
+
+		for (uint j = 0; j < 8; ++j)
+			_thread_stats[thread_index].counters[j] = 0;
+
+		uint tile;
+		while ((tile = _current_tile.fetch_add(1)) < tiles.size())
+		{
+			if (ray_cast) _cast_tile(tiles[tile].x, tiles[tile].y, thread_index);
+			else
 			{
-				uint64_t num_rays = 0;
-				for(uint y = 0; y < _tile_size; ++y)
-					for(uint x = 0; x < _tile_size; ++x)
-						if(ray_cast) _cast_pixel(_tiles[tile].x + x, _tiles[tile].y + y);
-						else         _trace_pixel(_tiles[tile].x + x, _tiles[tile].y + y);
+				_trace_tile(tiles[tile].x, tiles[tile].y, thread_index);
+				std::atomic_thread_fence(std::memory_order_acq_rel);
+				tile_update_mask[tile] = true;
+			}
+		}
+
+		_barrier.arrive_and_wait();
+		done = true;
+
+		SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+	}
+}
+
+void PathTracer::_cast_tile(uint tile_x, uint tile_y, uint thread_index)
+{
+	glm::vec3 tile_frame_buffer[TILE_SIZE * TILE_SIZE];
+	for (uint y = 0; y < TILE_SIZE; ++y)
+	{
+		for (uint x = 0; x < TILE_SIZE; ++x)
+		{
+			uint frame_x = tile_x + x;
+			uint frame_y = tile_y + y;
+			uint frame_index = frame_y * _camera->sensor_res.x + frame_x;
+			RandomNumberGenerator rng(frame_index);
+
+			Ray ray = _camera->generate_ray({ frame_x, frame_y }, rng, false);
+			Hit hit; hit.t = ray.t_max;
+
+			glm::vec3 color(0.0f); _thread_stats[thread_index].ray_count++;
+			if(intersect(ray, packed_nodes, _scene->mesh, hit))
+			{
+				glm::vec3 wo = -glm::normalize(ray.d);
+				SurfaceInteraction interaction = _scene->gen_interaction(hit);
+				color += interaction.emission + interaction.albedo * glm::dot(wo, interaction.n);
 			}
 
-			_barrier.arrive_and_wait();
-			done.store(true, std::memory_order_relaxed);
+			uint tile_index = y * TILE_SIZE + x;
+			tile_frame_buffer[tile_index] = color;
 		}
-		else std::this_thread::yield();
-	}
-	return;
-}
-
-void PathTracer::_cast_pixel(uint x, uint y)
-{
-	uint index = y * _camera->sensor_res.x + x;
-	RandomNumberGenerator rng(index);
-
-	glm::vec3 color(0.0f);
-
-	uint lambda = rng.sample_spectrum();
-	Ray ray = _camera->generate_ray({x, y}, rng, false);
-	ray.d = glm::normalize(ray.d);
-
-	Hit hit; hit.t = ray.t_max;
-	if(intersect(ray, *_scene->mesh.bvh, _scene->mesh, hit))
-	{
-		glm::vec3 wo = -ray.d;
-		glm::vec3 pos = ray.o + ray.d * hit.t;
-		SurfaceInteraction interaction = _scene->gen_interaction(hit);
-
-		//color += glm::vec3(interaction.sample_bsdf(wo, lambda, rng).w);
-		color += interaction.emission + interaction.albedo * glm::dot(wo, interaction.n);
 	}
 
-	_camera->frame_buffer[index] = color;
-}
-
-
-void PathTracer::_trace_pixel(uint x, uint y)
-{
-	uint index = y * _camera->sensor_res.x + x;
-	RandomNumberGenerator rng(index);
-
-	glm::vec3 color(0.0f);
-	for(uint i = 0; i < _samples_per_pixel; ++i)
+	for (uint y = 0; y < TILE_SIZE; ++y)
 	{
-		float throughput = 1.0f, radiance = 0.0f;
-		uint lambda = rng.sample_spectrum();
-		Ray ray = _camera->generate_ray({x, y}, rng);
-		ray.d = glm::normalize(ray.d);
-
-		float nee_weight = 0.0f;
-		for(uint j = 0; j < _max_bounces; ++j)
+		for (uint x = 0; x < TILE_SIZE; ++x)
 		{
-			Hit hit; hit.t = ray.t_max;
-			if(intersect(ray, *_scene->mesh.bvh, _scene->mesh, hit))
+			uint tile_index = y * TILE_SIZE + x;
+			uint frame_index = (tile_y + y) * _camera->sensor_res.x + (tile_x + x);
+			_camera->frame_buffer[frame_index] = tile_frame_buffer[tile_index];
+		}
+	}
+}
+
+#include "volume.hpp"
+
+void PathTracer::_trace_tile(uint tile_x, uint tile_y, uint thread_index)
+{
+	Volume volume;
+	volume.max_density = 0.5f;
+	
+	glm::vec3 tile_frame_buffer[TILE_SIZE * TILE_SIZE];
+	for (uint y = 0; y < TILE_SIZE; ++y)
+	{
+		for (uint x = 0; x < TILE_SIZE; ++x)
+		{
+			uint frame_x = tile_x + x;
+			uint frame_y = tile_y + y;
+			uint frame_index = frame_y * _camera->sensor_res.x + frame_x;
+			RandomNumberGenerator rng(frame_index);
+
+			glm::vec3 color(0.0f);
+			for (uint i = 0; i < _samples_per_pixel; ++i)
 			{
-				glm::vec3 wo = -ray.d;
-				glm::vec3 pos = ray.o + ray.d * hit.t;
-				SurfaceInteraction interaction = _scene->gen_interaction(hit);
-				if(nee_weight < 1.0f) radiance += (1.0f - nee_weight) * throughput * interaction.sample_radiance(lambda);
+				float throughput = 1.0f, radiance = 0.0f;
+				uint lambda = rng.sample_spectrum();
+				Ray ray = _camera->generate_ray({ frame_x, frame_y }, rng);
+				ray.d = glm::normalize(ray.d);
 
-				nee_weight = 1.0f;
-
-				glm::vec3 wi;
-				if(nee_weight > 0.0f)
+				float nee_weight = 0.0f;
+				for (uint j = 0; j < _max_bounces; ++j)
 				{
-					Hit light_hit; 
-					float light_prob = _scene->sample_mesh_light(pos, rng, light_hit, wi);
-					Ray light_ray(pos, ray.t_min, wi, light_hit.t); uint light_id = light_hit.id;
-					light_hit.t = light_ray.t_max;
-					intersect(light_ray, *_scene->mesh.bvh, _scene->mesh, light_hit);
-					if(light_id == light_hit.id)
+					Hit hit; hit.t = ray.t_max;
+					_thread_stats[thread_index].ray_count++;
+					if (intersect(ray, packed_nodes, _scene->mesh, hit)) 
 					{
-						SurfaceInteraction light_interaction = _scene->gen_interaction(light_hit);
-						radiance += throughput * nee_weight * light_prob * interaction.evaluate_bsdf(wo, wi, lambda) * light_interaction.sample_radiance(lambda);
+						glm::vec3 pos, wi, wo = -ray.d;
+						//if (volume.intersect(ray, hit, rng))
+						//{
+						//	VolumeInteraction interaction; interaction.albedo = glm::vec3(1.0f);
+						//	throughput *= interaction.sample_bsdf(wo, lambda, rng, wi);
+						//
+						//	pos = ray.o + ray.d * hit.t;
+						//}
+						//else
+						{
+							SurfaceInteraction interaction = _scene->gen_interaction(hit);
+							if (nee_weight < 1.0f) radiance += (1.0f - nee_weight) * throughput * interaction.sample_radiance(lambda);
+
+							pos = ray.o + ray.d * hit.t;
+
+							/*
+							//nee_weight = 0.0f;
+							if (nee_weight > 0.0f)
+							{
+								Hit light_hit;
+								float light_prob = _scene->sample_mesh_light(pos, rng, light_hit, wi);
+								Ray light_ray(pos, ray.t_min, wi, light_hit.t); uint light_id = light_hit.id;
+								light_hit.t = light_ray.t_max;
+								intersect(light_ray, packed_nodes, _scene->mesh, light_hit); _thread_stats[thread_index].ray_count++;
+								if (light_id == light_hit.id && !volume.intersect(light_ray, light_hit, rng))
+								{
+									SurfaceInteraction light_interaction = _scene->gen_interaction(light_hit);
+									radiance += throughput * nee_weight * light_prob * interaction.evaluate_bsdf(wo, wi, lambda) * light_interaction.sample_radiance(lambda);
+								}
+							}
+							*/
+
+							throughput *= interaction.sample_bsdf(wo, lambda, rng, wi);
+						}
+						
+						ray.o = pos;
+						ray.d = wi;
+
+						if (throughput == 0.0f) break;
+					}
+					else
+					{
+						//radiance += throughput * _scene->sample_background(ray.d, lambda);
+						break;
 					}
 				}
 
-				throughput *= interaction.sample_bsdf(wo, lambda, rng, wi);
-				ray.o = pos;
-				ray.d = wi;
+				color += Camera::sensor_response(lambda) * radiance;
+			}
 
-				if(throughput == 0.0f) break;
-			}
-			else
-			{
-				//radiance += throughput * _scene->sample_background(ray.d, lambda);
-				break;
-			}
+			uint tile_index = y * TILE_SIZE + x;
+			tile_frame_buffer[tile_index] = color * _inv_samples_per_pixel;
 		}
-
-		color += Camera::sensor_response(lambda) * radiance;
 	}
-	_camera->frame_buffer[index] = color * _inv_samples_per_pixel;
 
-	/*
-	uint index = y * _width + x;
-	uint64_t num_rays_traced = 0;
-	for (uint i = 0; i < _samples_per_pixel; ++i)
+	for (uint y = 0; y < TILE_SIZE; ++y)
 	{
-		Path path(index + i * 1024 * 1024 * 4);
-
-		_scene->camera->generate_path({x, y}, path);
-
-		for(path.depth = 0; path.depth < 16; ++path.depth)
+		for (uint x = 0; x < TILE_SIZE; ++x)
 		{
-			path.hit.t = path.ray.t_max; path.ray.inv_d = 1.0f / path.ray.d;
-			_scene->intersect(path.ray, path.hit); ++num_rays_traced;
-
-			if(path.get_volume()->scatter(path))
-			{
-
-			}
-			else if (path.hit.t < path.ray.t_max)
-			{
-				if(!path.hit.surface->scatter(path)) break;
-			}
-			else 
-			{
-				_scene->background->sample(path);
-				break;
-			}
-			//if(russian_roulette(path)) break;
+			uint tile_index = y * TILE_SIZE + x;
+			uint frame_index = (tile_y + y) * _camera->sensor_res.x + (tile_x + x);
+			_camera->frame_buffer[frame_index] = tile_frame_buffer[tile_index];
 		}
-
-		_scene->camera->sensor->accumulate_exposure(path.radiance, path.lambda0, {x, y});
 	}
-
-	_scene->camera->sensor->normalize_exposure({x, y}, _samples_per_pixel);
-	return num_rays_traced;
-	*/
 }

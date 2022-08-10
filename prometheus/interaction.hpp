@@ -25,8 +25,8 @@ struct SurfaceInteraction
 struct VolumeInteraction
 {
 	glm::vec3 albedo;
-	uint      model;
 
-	glm::vec4 sample_bsdf(const glm::vec3& wo, uint lambda, RandomNumberGenerator& rng) const;
+	float sample_radiance(uint lambda) const;
+	float sample_bsdf(const glm::vec3& wo, uint lambda, RandomNumberGenerator& rng, glm::vec3& wi) const;
 	float evaluate_bsdf(const glm::vec3& wo, const glm::vec3& wi, uint lambda) const;
 };

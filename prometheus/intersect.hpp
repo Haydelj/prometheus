@@ -7,6 +7,7 @@
 #include "bvh.hpp"
 #include "mesh.hpp"
 
+#if 0
 inline float intersect(const Ray& ray, const glm::vec3& inv_d, const AABB& aabb)
 {
 	float tx0 = (aabb.min.x - ray.o.x) * inv_d.x;
@@ -37,6 +38,23 @@ inline float intersect(const Ray& ray, const glm::vec3& inv_d, const AABB& aabb)
 	if(tmax < ray.t_min) return ray.t_max;
 	return tmin;
 }
+#else
+inline float intersect(const Ray& ray, const glm::vec3& inv_d, const AABB& aabb)
+{
+	glm::vec3 r0 = (aabb.min - ray.o) * inv_d;
+	glm::vec3 r1 = (aabb.max - ray.o) * inv_d;
+
+	glm::vec3 min = glm::min(r0, r1);
+	glm::vec3 max = glm::max(r1, r0);
+
+	float t_min = glm::max(glm::max(min.x, min.y), glm::max(min.z, ray.t_min));
+	float t_max = glm::min(glm::min(max.x, max.y), glm::min(max.z, ray.t_max));
+
+	if (t_min > t_max) return ray.t_max;
+	return t_min;
+}
+#endif
+
 
 inline bool intersect(const Ray& ray, const Triangle& tri, uint index, Hit& hit)
 {

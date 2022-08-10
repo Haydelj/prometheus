@@ -32,5 +32,7 @@ public:
 
 	void set_sensor_res(const glm::uvec2& sensor_res) { this->sensor_res = sensor_res; frame_buffer.resize(sensor_res.x * sensor_res.y); }
 	void copy_frame_buffer(uint8_t* target);
+	void copy_pixel(uint x, uint y, uint8_t* target);
+	void save_frame_buffer(std::string file_name);
 };
 
