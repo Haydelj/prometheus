@@ -32,9 +32,6 @@
     <ClInclude Include="camera.hpp">
       <Filter>rendering</Filter>
     </ClInclude>
-    <ClInclude Include="intersect.hpp">
-      <Filter>rendering</Filter>
-    </ClInclude>
     <ClInclude Include="triangle.hpp">
       <Filter>rendering</Filter>
     </ClInclude>
@@ -54,6 +51,9 @@
       <Filter>rendering</Filter>
     </ClInclude>
     <ClInclude Include="intersect-opt0.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="color.hpp">
       <Filter>rendering</Filter>
     </ClInclude>
   </ItemGroup>

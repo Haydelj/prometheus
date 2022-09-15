@@ -10,10 +10,12 @@ class Mesh
 public:
 	std::vector<glm::uvec3> vertex_indices;
 	std::vector<glm::uvec3> normal_indices;
+	std::vector<glm::uvec3> tangent_indices;
 	std::vector<glm::uvec3> tex_coord_indices;
 
 	std::vector<glm::vec3> vertices;
 	std::vector<glm::vec3> normals;
+	std::vector<glm::vec3> tangents;
 	std::vector<glm::vec2> tex_coords;
 
 	std::vector<uint> material_indices;

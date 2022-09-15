@@ -395,3 +395,4 @@ FodyWeavers.xsd
 *.msp
 
 *.mtl
+/prometheus/output

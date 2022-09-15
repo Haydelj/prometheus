@@ -1,15 +1,6 @@
 #pragma once
 #include "stdafx.hpp"
-
-inline static glm::vec3 convert_lrgb_to_srgb(const glm::vec3& lrgb)
-{
-	return glm::pow(lrgb, glm::vec3(1.0f / 2.2f));
-}
-
-inline static glm::vec3 convert_srgb_to_lrgb(const glm::vec3& srgb)
-{
-	return glm::pow(srgb, glm::vec3(2.2f));
-}
+#include "color.hpp"
 
 class Texture
 {
@@ -25,6 +16,7 @@ private:
 	_Pixel* _pixels;
 	int _width;
 	int _height;
+	bool _srgb;
 
 	inline glm::vec3 read(const glm::ivec2& iuv) const
 	{
@@ -42,23 +34,25 @@ private:
 
 	inline glm::vec3 read_nearest(const glm::vec2& uv) const
 	{
-		return convert_srgb_to_lrgb(read(get_nearest(uv)));
+		glm::vec3 v = read(get_nearest(uv));
+		if (_srgb) v = srgb_to_lrgb(v);
+		return v;
 	}
-
 
 public:
 	Texture(const Texture& other)
 	{
 		_width = other._width;
 		_height = other._height;
+		_srgb = other._srgb;
 		_pixels = _new _Pixel[_width * _height];
-		for(uint i = 0; i < _width * _height; ++i)
+		for(int i = 0; i < _width * _height; ++i)
 		{
 			_pixels[i] = other._pixels[i];
 		}
 	}
 
-	Texture(std::string filename)
+	Texture(std::string filename, bool srgb = false) : _srgb(srgb)
 	{
 		printf("Loading: %s\r", filename.c_str());
 		int comp;
@@ -73,14 +67,14 @@ public:
 		printf("Loaded: %s \n", filename.c_str());
 	}
 
-	Texture(float value)
+	Texture(float value, bool srgb = false) : _srgb(srgb)
 	{
 		_pixels = _new _Pixel[1];
 		_width =_height = 1;
 		_pixels[0].r = _pixels[0].g = _pixels[0].b = _pixels[0].a = (uint8_t)(value * 255.0f + 0.5f);
 	}
 
-	Texture(glm::vec3 value)
+	Texture(glm::vec3 value, bool srgb = false) : _srgb(srgb)
 	{
 		_pixels = _new _Pixel[1];
 		_width = _height = 1;
@@ -97,7 +91,7 @@ public:
 
 	glm::vec3 sample(const glm::vec2& uv) const
 	{
-		if(_width == 1 && _height == 1) return glm::vec3(_pixels[0].r, _pixels[0].g, _pixels[0].b) * (1.0f / 255.0f);
+		if(_width == 1 && _height == 1) return read_nearest(glm::vec2(0.0f));
 
 		glm::vec2 _uv = uv * glm::vec2(_width, _height);
 		glm::vec3 s00 = read_nearest(_uv + glm::vec2(-0.5f, -0.5f));
@@ -108,7 +102,7 @@ public:
 		glm::vec2 ic = glm::fract(_uv + glm::vec2(0.5f));
 		glm::vec3 s0 = glm::mix(s00, s01, ic.y);
 		glm::vec3 s1 = glm::mix(s10, s11, ic.y);
-		return  glm::mix(s0, s1, ic.x);
+		return glm::mix(s0, s1, ic.x);
 	}
 };
 

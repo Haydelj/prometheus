@@ -21,8 +21,8 @@
   <ItemGroup>
     <ClInclude Include="aabb.hpp" />
     <ClInclude Include="bvh.hpp" />
+    <ClInclude Include="color.hpp" />
     <ClInclude Include="intersect-opt0.hpp" />
-    <ClInclude Include="intersect.hpp" />
     <ClInclude Include="mesh.hpp" />
     <ClInclude Include="path-tracer.hpp" />
     <ClInclude Include="random-number-generator.hpp" />

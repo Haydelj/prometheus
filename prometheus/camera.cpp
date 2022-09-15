@@ -1,12 +1,19 @@
 #include "camera.hpp"
 
-Camera::Camera(glm::uvec2 sensor_res, glm::vec2 sensor_size, float focal_length, float aperture_stops) :
-	sensor_res(sensor_res), sensor_size(sensor_size), _focal_length(focal_length), _aperture_stops(aperture_stops), _iso(100.0f)
+Camera::Camera(glm::uvec2 sensor_res, glm::vec2 sensor_size, float focal_length, float aperture_stops, float squeze) :
+	sensor_res(sensor_res), sensor_size(sensor_size), _focal_length(focal_length), _aperture_stops(aperture_stops), _iso(100.0f), _squeeze(squeze)
 {
-	frame_buffer.resize(sensor_res.x * sensor_res.y);
+	clean_data_buffer.resize(sensor_res.x * sensor_res.y);
+	albedo_buffer.resize(sensor_res.x * sensor_res.y);
+
 	set_aperature(aperture_stops);
 	set_focal_length(focal_length);
 	look_at({ 0.0, 0.0, 0.0 }, { 0.0, 0.0, -1.0 }, { 0.0, 1.0, 0.0 });
+
+	_device = oidnNewDevice(OIDN_DEVICE_TYPE_DEFAULT);
+	oidnCommitDevice(_device);
+	_filter = oidnNewFilter(_device, "RT");
+	_albedo_filter = oidnNewFilter(_device, "RT");
 }
 
 void Camera::look_at(const glm::vec3& position, const glm::vec3& target, const glm::vec3& up)
@@ -17,14 +24,15 @@ void Camera::look_at(const glm::vec3& position, const glm::vec3& target, const g
 	_x = glm::normalize(glm::cross(up, _z));
 	_y = glm::cross(_z, _x);
 	this->_focal_depth = glm::length(direction);
+	_inv_focal_depth = 1.0f / _focal_depth;
 }
 
 void Camera::set_focal_length(float focal_length)
 {
 	_focal_length = focal_length;
-	_effective_aperture_size = glm::vec2(1.0f /*/ (_squeeze * _squeeze)*/, 1.0f) * _focal_length / _aperture_stops / 2.0f * 0.001f;
+	_effective_aperture_size = glm::vec2(1.0f / (_squeeze * _squeeze), 1.0f) * _focal_length / _aperture_stops / 2.0f * 0.001f;
 	_focal_plane_size.y = (sensor_size.y / 2.0f) / _focal_length;
-	_focal_plane_size.x = _focal_plane_size.y * float(sensor_size.x) / float(sensor_size.y) /** _squeeze*/;
+	_focal_plane_size.x = _focal_plane_size.y * float(sensor_size.x) / float(sensor_size.y) * _squeeze;
 }
 
 void Camera::set_aperature(float aperture_stops)
@@ -32,6 +40,7 @@ void Camera::set_aperature(float aperture_stops)
 	_aperture_stops = aperture_stops;
 	_effective_aperture_size = glm::vec2(1.0f /*/ (_squeeze * _squeeze)*/, 1.0f) * _focal_length / _aperture_stops / 2.0f * 0.001f;
 }
+
 
 Ray Camera::generate_ray(const glm::uvec2& pixel_pos, RandomNumberGenerator& rng, bool sample_pixel, bool sample_aperature)
 {
@@ -45,7 +54,7 @@ Ray Camera::generate_ray(const glm::uvec2& pixel_pos, RandomNumberGenerator& rng
 	Ray ray;
 	ray.o = _position + appurature_offset;
 	ray.t_min = 1.0f / 1024.0f;
-	ray.d = /*glm::normalize*/((_x * uv.x + _y * uv.y - _z) - appurature_offset / _focal_depth);
+	ray.d = /*glm::normalize*/((_x * uv.x + _y * uv.y - _z) - appurature_offset * _inv_focal_depth);
 	ray.t_max = 1024.0f * 1024.0f;
 
 	return ray;
@@ -53,74 +62,64 @@ Ray Camera::generate_ray(const glm::uvec2& pixel_pos, RandomNumberGenerator& rng
 
 void Camera::denoise()
 {
-	static OIDNDevice device = oidnNewDevice(OIDN_DEVICE_TYPE_DEFAULT);
-	oidnCommitDevice(device);
+	//oidnSetFilter1b(_albedo_filter, "hdr", false); // image is HDR
+	//oidnSetSharedFilterImage(_albedo_filter, "color", albedo_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0);
+	//oidnSetSharedFilterImage(_albedo_filter, "output", albedo_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0);
+	//oidnCommitFilter(_albedo_filter);
+	//oidnExecuteFilter(_albedo_filter);
 
-	static OIDNFilter filter = oidnNewFilter(device, "RT"); // generic ray tracing filter
+	//for (uint i = 0; i < albedo_buffer.size(); ++i) albedo_buffer[i] = glm::clamp(albedo_buffer[i], 0.0f, 1.0f);
 
-	oidnSetSharedFilterImage(filter, "color", frame_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0);
-	//if(albedo) oidnSetSharedFilterImage(filter, "albedo", albedo, OIDN_FORMAT_FLOAT3, width, height, 0, 0, 0); // optional
-	//if(normals) oidnSetSharedFilterImage(filter, "normal", normals, OIDN_FORMAT_FLOAT3, width, height, 0, 0, 0); // optional
-	oidnSetSharedFilterImage(filter, "output", frame_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0);
-	oidnSetFilter1b(filter, "hdr", true); // image is HDR
-	//oidnSetFilter1b(filter, "cleanAux", true);
-	//oidnSetFilter1f(filter, "inputScale", 2.0f); // correct for 
-	oidnCommitFilter(filter);
+	oidnSetFilter1b(_filter, "hdr", true); // image is HDR
+	oidnSetFilter1b(_filter, "cleanAux", true);
+	oidnSetSharedFilterImage(_filter, "color", clean_data_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0);
+	//oidnSetSharedFilterImage(_filter, "albedo", albedo_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0); // optional
+	//oidnSetSharedFilterImage(_filter, "normal", normals, OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0); // optional
+	oidnSetSharedFilterImage(_filter, "output", clean_data_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0);
+	oidnCommitFilter(_filter);
+	oidnExecuteFilter(_filter);
 
-	// Filter the image
-	oidnExecuteFilter(filter);
+
+	//oidnSetFilter1b(_filter, "hdr", true); // image is HDR
+	//oidnSetFilter1b(_filter, "cleanAux", false);
+	//oidnSetSharedFilterImage(_filter, "color", lens_data_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0);
+	////oidnSetSharedFilterImage(_filter, "albedo", albedo_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0); // optional
+	////oidnSetSharedFilterImage(_filter, "normal", normals, OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0); // optional
+	//oidnSetSharedFilterImage(_filter, "output", lens_data_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0);
+	//oidnCommitFilter(_filter);
+	//oidnExecuteFilter(_filter);
 }
-
-//360-830
-static const float cie_xbar_data[471] = {1.230072e-08f, 1.381081e-08f, 1.551104e-08f, 1.742401e-08f, 1.957228e-08f, 2.197843e-08f, 2.468933e-08f, 2.775239e-08f, 3.119100e-08f, 3.502856e-08f, 3.928846e-08f, 4.395295e-08f, 4.914476e-08f, 5.509797e-08f, 6.204667e-08f, 7.022492e-08f, 8.001907e-08f, 9.133471e-08f, 1.036849e-07f, 1.165827e-07f, 1.295411e-07f, 1.422348e-07f, 1.555183e-07f, 1.706744e-07f, 1.889858e-07f, 2.117353e-07f, 2.400852e-07f, 2.739116e-07f, 3.125681e-07f, 3.554082e-07f, 4.017858e-07f, 4.509687e-07f, 5.047225e-07f, 5.661470e-07f, 6.383420e-07f, 7.244076e-07f, 8.287008e-07f, 9.496728e-07f, 1.081564e-06f, 1.218615e-06f, 1.355068e-06f, 1.487112e-06f, 1.623756e-06f, 1.778465e-06f, 1.964708e-06f, 2.195949e-06f, 2.481675e-06f, 2.820216e-06f, 3.208313e-06f, 3.642704e-06f, 4.120127e-06f, 4.639580e-06f, 5.210299e-06f, 5.844388e-06f, 6.553947e-06f, 7.351080e-06f, 8.234394e-06f, 9.202033e-06f, 1.026540e-05f, 1.143591e-05f, 1.272495e-05f, 1.414330e-05f, 1.566195e-05f, 1.723267e-05f, 1.880723e-05f, 2.033739e-05f, 2.179726e-05f, 2.318859e-05f, 2.450461e-05f, 2.573852e-05f, 2.688357e-05f, 2.792935e-05f, 2.887181e-05f, 2.971371e-05f, 3.045783e-05f, 3.110691e-05f, 3.166100e-05f, 3.212109e-05f, 3.249146e-05f, 3.277633e-05f, 3.297996e-05f, 3.310494e-05f, 3.315679e-05f, 3.314406e-05f, 3.307531e-05f, 3.295912e-05f, 3.279940e-05f, 3.259952e-05f, 3.236718e-05f, 3.211011e-05f, 3.183606e-05f, 3.155176e-05f, 3.125285e-05f, 3.093038e-05f, 3.057538e-05f, 3.017891e-05f, 2.973623e-05f, 2.924940e-05f, 2.871972e-05f, 2.814848e-05f, 2.753696e-05f, 2.689021e-05f, 2.620380e-05f, 2.546485e-05f, 2.466042e-05f, 2.377761e-05f, 2.280677e-05f, 2.176548e-05f, 2.068181e-05f, 1.958377e-05f, 1.849938e-05f, 1.744389e-05f, 1.641302e-05f, 1.540555e-05f, 1.442028e-05f, 1.345599e-05f, 1.251649e-05f, 1.160658e-05f, 1.072646e-05f, 9.876365e-06f, 9.056515e-06f, 8.266726e-06f, 7.509980e-06f, 6.791227e-06f, 6.115420e-06f, 5.487507e-06f, 4.911020e-06f, 4.382573e-06f, 3.896733e-06f, 3.448069e-06f, 3.031149e-06f, 2.643586e-06f, 2.286325e-06f, 1.958931e-06f, 1.660967e-06f, 1.391999e-06f, 1.151646e-06f, 9.393587e-07f, 7.544483e-07f, 5.962249e-07f, 4.639996e-07f, 3.576749e-07f, 2.789036e-07f, 2.296211e-07f, 2.117631e-07f, 2.272651e-07f, 2.770286e-07f, 3.632985e-07f, 4.900253e-07f, 6.611597e-07f, 8.806524e-07f, 1.150481e-06f, 1.471152e-06f, 1.844400e-06f, 2.271967e-06f, 2.755590e-06f, 3.296751e-06f, 3.893824e-06f, 4.543886e-06f, 5.244011e-06f, 5.991277e-06f, 6.783392e-06f, 7.619275e-06f, 8.497818e-06f, 9.417909e-06f, 1.037844e-05f, 1.137911e-05f, 1.241573e-05f, 1.348136e-05f, 1.456904e-05f, 1.567182e-05f, 1.678515e-05f, 1.791039e-05f, 1.904950e-05f, 2.020442e-05f, 2.137712e-05f, 2.256751e-05f, 2.377447e-05f, 2.499843e-05f, 2.623981e-05f, 2.749908e-05f, 2.877661e-05f, 3.007216e-05f, 3.138516e-05f, 3.271508e-05f, 3.406136e-05f, 3.542343e-05f, 3.680176e-05f, 3.819743e-05f, 3.961151e-05f, 4.104502e-05f, 4.249813e-05f, 4.396974e-05f, 4.545909e-05f, 4.696541e-05f, 4.848797e-05f, 5.002635e-05f, 5.157892e-05f, 5.314305e-05f, 5.471612e-05f, 5.629547e-05f, 5.787883e-05f, 5.946542e-05f, 6.105480e-05f, 6.264655e-05f, 6.424028e-05f, 6.583484e-05f, 6.742754e-05f, 6.901553e-05f, 7.059601e-05f, 7.216615e-05f, 7.372322e-05f, 7.526506e-05f, 7.678970e-05f, 7.829518e-05f, 7.977953e-05f, 8.124089e-05f, 8.267542e-05f, 8.407810e-05f, 8.544393e-05f, 8.676793e-05f, 8.804625e-05f, 8.927717e-05f, 9.045887e-05f, 9.158954e-05f, 9.266736e-05f, 9.368868e-05f, 9.465108e-05f, 9.555449e-05f, 9.639890e-05f, 9.718425e-05f, 9.791175e-05f, 9.857492e-05f, 9.916221e-05f, 9.966207e-05f, 1.000629e-04f, 1.003560e-04f, 1.005458e-04f, 1.006412e-04f, 1.006510e-04f, 1.005838e-04f, 1.004450e-04f, 1.002280e-04f, 9.992321e-05f, 9.952099e-05f, 9.901184e-05f, 9.839036e-05f, 9.766348e-05f, 9.684015e-05f, 9.592934e-05f, 9.494001e-05f, 9.387636e-05f, 9.273661e-05f, 9.152076e-05f, 9.022879e-05f, 8.886066e-05f, 8.742075e-05f, 8.591038e-05f, 8.432502e-05f, 8.266011e-05f, 8.091111e-05f, 7.907728e-05f, 7.717034e-05f, 7.520449e-05f, 7.319395e-05f, 7.115292e-05f, 6.908705e-05f, 6.700427e-05f, 6.492228e-05f, 6.285873e-05f, 6.083130e-05f, 5.885361e-05f, 5.692175e-05f, 5.502706e-05f, 5.316088e-05f, 5.131457e-05f, 4.948693e-05f, 4.768272e-05f, 4.590221e-05f, 4.414567e-05f, 4.241335e-05f, 4.070520e-05f, 3.902313e-05f, 3.737034e-05f, 3.575006e-05f, 3.416552e-05f, 3.261788e-05f, 3.110851e-05f, 2.964098e-05f, 2.821886e-05f, 2.684569e-05f, 2.552422e-05f, 2.425283e-05f, 2.302855e-05f, 2.184844e-05f, 2.070953e-05f, 1.961081e-05f, 1.855271e-05f, 1.753453e-05f, 1.655554e-05f, 1.561501e-05f, 1.471226e-05f, 1.384707e-05f, 1.301945e-05f, 1.222939e-05f, 1.147689e-05f, 1.076098e-05f, 1.008158e-05f, 9.440067e-06f, 8.837830e-06f, 8.276238e-06f, 7.755513e-06f, 7.272889e-06f, 6.825257e-06f, 6.409505e-06f, 6.022526e-06f, 5.663338e-06f, 5.329572e-06f, 5.016029e-06f, 4.717514e-06f, 4.428829e-06f, 4.146078e-06f, 3.870643e-06f, 3.605243e-06f, 3.352597e-06f, 3.115426e-06f, 2.894239e-06f, 2.687463e-06f, 2.494693e-06f, 2.315524e-06f, 2.149549e-06f, 1.996552e-06f, 1.855987e-06f, 1.726961e-06f, 1.608580e-06f, 1.499950e-06f, 1.400582e-06f, 1.309740e-06f, 1.226160e-06f, 1.148560e-06f, 1.075642e-06f, 1.006534e-06f, 9.411471e-07f, 8.795560e-07f, 8.218337e-07f, 7.680535e-07f, 7.180052e-07f, 6.712603e-07f, 6.275655e-07f, 5.866667e-07f, 5.483099e-07f, 5.122770e-07f, 4.784483e-07f, 4.467192e-07f, 4.169848e-07f, 3.891401e-07f, 3.630478e-07f, 3.386012e-07f, 3.157415e-07f, 2.944101e-07f, 2.745483e-07f, 2.560850e-07f, 2.389144e-07f, 2.229251e-07f, 2.080059e-07f, 1.940456e-07f, 1.809561e-07f, 1.686911e-07f, 1.572021e-07f, 1.464401e-07f, 1.363563e-07f, 1.268937e-07f, 1.180145e-07f, 1.097000e-07f, 1.019313e-07f, 9.468900e-08f, 8.794552e-08f, 8.166708e-08f, 7.582609e-08f, 7.039499e-08f, 6.534617e-08f, 6.065286e-08f, 5.629566e-08f, 5.225816e-08f, 4.852385e-08f, 4.507627e-08f, 4.189761e-08f, 3.896761e-08f, 3.626597e-08f, 3.377246e-08f, 3.146685e-08f, 2.933222e-08f, 2.735582e-08f, 2.552371e-08f, 2.382195e-08f, 2.223658e-08f, 2.075414e-08f, 1.936733e-08f, 1.807141e-08f, 1.686169e-08f, 1.573342e-08f, 1.467977e-08f, 1.369480e-08f, 1.277512e-08f, 1.191740e-08f, 1.111828e-08f, 1.037385e-08f, 9.680027e-09f, 9.033263e-09f, 8.430012e-09f, 7.866713e-09f, 7.339971e-09f, 6.847593e-09f, 6.387834e-09f, 5.958933e-09f, 5.559144e-09f, 5.186406e-09f, 4.838776e-09f, 4.514673e-09f, 4.212517e-09f, 3.930734e-09f, 3.667798e-09f, 3.422423e-09f, 3.193408e-09f, 2.979528e-09f, 2.779572e-09f, 2.592312e-09f, 2.416996e-09f, 2.253122e-09f, 2.100185e-09f, 1.957684e-09f, 1.824964e-09f, 1.701307e-09f, 1.586113e-09f, 1.478784e-09f, 1.378720e-09f, 1.285361e-09f, 1.198289e-09f, 1.117125e-09f, 1.041484e-09f, 9.709903e-10f, 9.052392e-10f, 8.439112e-10f, 7.867500e-10f, 7.334763e-10f, 6.838271e-10f, 6.375237e-10f, 5.943384e-10f, 5.540822e-10f, 5.165659e-10f, 4.816002e-10f, 4.489874e-10f, 4.185690e-10f, 3.902126e-10f, 3.637867e-10f, 3.391602e-10f, 3.161946e-10f, 2.947770e-10f, 2.748129e-10f, 2.562078e-10f, 2.388675e-10f, 2.226939e-10f, 2.076081e-10f, 1.935449e-10f, 1.804388e-10f, 1.682244e-10f, 1.568333e-10f, 1.462072e-10f, 1.363060e-10f, 1.270791e-10f, 1.184753e-10f};
-static const float cie_ybar_data[471] = {3.709977e-10f, 4.161370e-10f, 4.669062e-10f, 5.239749e-10f, 5.880124e-10f, 6.596883e-10f, 7.400271e-10f, 8.303961e-10f, 9.319784e-10f, 1.045957e-09f, 1.173516e-09f, 1.315248e-09f, 1.473504e-09f, 1.652109e-09f, 1.854870e-09f, 2.085619e-09f, 2.352681e-09f, 2.655921e-09f, 2.986451e-09f, 3.335400e-09f, 3.693876e-09f, 4.056292e-09f, 4.443505e-09f, 4.886296e-09f, 5.415449e-09f, 6.061744e-09f, 6.852064e-09f, 7.786712e-09f, 8.856603e-09f, 1.005265e-08f, 1.136577e-08f, 1.278498e-08f, 1.434853e-08f, 1.612121e-08f, 1.816781e-08f, 2.055310e-08f, 2.338571e-08f, 2.663758e-08f, 3.016854e-08f, 3.383843e-08f, 3.750704e-08f, 4.107918e-08f, 4.480235e-08f, 4.905050e-08f, 5.419755e-08f, 6.061744e-08f, 6.862652e-08f, 7.818703e-08f, 8.914174e-08f, 1.013334e-07f, 1.146049e-07f, 1.290101e-07f, 1.449848e-07f, 1.629442e-07f, 1.833036e-07f, 2.064782e-07f, 2.325058e-07f, 2.617916e-07f, 2.953017e-07f, 3.340021e-07f, 3.788590e-07f, 4.305960e-07f, 4.886637e-07f, 5.521188e-07f, 6.200179e-07f, 6.914177e-07f, 7.659115e-07f, 8.437872e-07f, 9.251434e-07f, 1.010079e-06f, 1.098691e-06f, 1.190865e-06f, 1.286484e-06f, 1.385647e-06f, 1.488451e-06f, 1.594996e-06f, 1.705563e-06f, 1.819895e-06f, 1.937288e-06f, 2.057038e-06f, 2.178439e-06f, 2.301058e-06f, 2.425668e-06f, 2.553374e-06f, 2.685282e-06f, 2.822500e-06f, 2.965598e-06f, 3.114570e-06f, 3.269659e-06f, 3.431109e-06f, 3.599161e-06f, 3.774068e-06f, 3.956046e-06f, 4.145286e-06f, 4.341977e-06f, 4.546308e-06f, 4.758818e-06f, 4.979443e-06f, 5.207470e-06f, 5.442189e-06f, 5.682885e-06f, 5.929330e-06f, 6.182744e-06f, 6.444589e-06f, 6.716327e-06f, 6.999420e-06f, 7.294552e-06f, 7.602413e-06f, 7.924481e-06f, 8.262233e-06f, 8.617149e-06f, 8.990093e-06f, 9.381103e-06f, 9.790418e-06f, 1.021826e-05f, 1.066488e-05f, 1.113201e-05f, 1.161908e-05f, 1.212281e-05f, 1.263995e-05f, 1.316725e-05f, 1.370299e-05f, 1.425166e-05f, 1.481925e-05f, 1.541177e-05f, 1.603521e-05f, 1.669282e-05f, 1.738566e-05f, 1.811642e-05f, 1.888783e-05f, 1.970256e-05f, 2.056446e-05f, 2.147510e-05f, 2.243386e-05f, 2.344012e-05f, 2.449324e-05f, 2.559050e-05f, 2.673740e-05f, 2.794564e-05f, 2.922689e-05f, 3.059287e-05f, 3.205167e-05f, 3.359398e-05f, 3.520534e-05f, 3.687127e-05f, 3.857732e-05f, 4.031343e-05f, 4.208268e-05f, 4.389029e-05f, 4.574150e-05f, 4.764152e-05f, 4.958974e-05f, 5.157332e-05f, 5.357919e-05f, 5.559428e-05f, 5.760551e-05f, 5.960832e-05f, 6.159365e-05f, 6.354178e-05f, 6.543297e-05f, 6.724748e-05f, 6.896988e-05f, 7.060640e-05f, 7.216975e-05f, 7.367262e-05f, 7.512774e-05f, 7.653998e-05f, 7.790253e-05f, 7.921059e-05f, 8.045939e-05f, 8.164412e-05f, 8.276278e-05f, 8.381900e-05f, 8.481646e-05f, 8.575883e-05f, 8.664980e-05f, 8.749132e-05f, 8.828290e-05f, 8.902454e-05f, 8.971620e-05f, 9.035788e-05f, 9.095042e-05f, 9.149516e-05f, 9.199271e-05f, 9.244373e-05f, 9.284888e-05f, 9.320807e-05f, 9.352307e-05f, 9.379724e-05f, 9.403391e-05f, 9.423646e-05f, 9.440322e-05f, 9.453464e-05f, 9.463065e-05f, 9.469091e-05f, 9.471476e-05f, 9.470118e-05f, 9.464889e-05f, 9.455616e-05f, 9.442102e-05f, 9.424118e-05f, 9.401391e-05f, 9.374323e-05f, 9.343084e-05f, 9.307847e-05f, 9.268786e-05f, 9.226010e-05f, 9.179481e-05f, 9.129146e-05f, 9.074951e-05f, 9.016845e-05f, 8.954810e-05f, 8.888972e-05f, 8.819486e-05f, 8.746506e-05f, 8.670189e-05f, 8.590689e-05f, 8.508011e-05f, 8.422082e-05f, 8.332830e-05f, 8.240184e-05f, 8.144155e-05f, 8.044996e-05f, 7.942988e-05f, 7.838416e-05f, 7.731566e-05f, 7.622593e-05f, 7.511657e-05f, 7.399041e-05f, 7.285030e-05f, 7.169907e-05f, 7.053920e-05f, 6.937121e-05f, 6.819497e-05f, 6.701036e-05f, 6.581728e-05f, 6.461623e-05f, 6.340884e-05f, 6.219676e-05f, 6.098160e-05f, 5.976501e-05f, 5.854845e-05f, 5.733221e-05f, 5.611618e-05f, 5.490026e-05f, 5.368432e-05f, 5.246829e-05f, 5.125368e-05f, 5.004281e-05f, 4.883799e-05f, 4.764152e-05f, 4.645463e-05f, 4.527653e-05f, 4.410654e-05f, 4.294397e-05f, 4.178815e-05f, 4.064021e-05f, 3.949946e-05f, 3.836251e-05f, 3.722593e-05f, 3.608632e-05f, 3.494202e-05f, 3.379680e-05f, 3.265545e-05f, 3.152274e-05f, 3.040344e-05f, 2.929888e-05f, 2.821083e-05f, 2.714464e-05f, 2.610571e-05f, 2.509941e-05f, 2.412983e-05f, 2.319466e-05f, 2.228964e-05f, 2.141054e-05f, 2.055310e-05f, 1.971598e-05f, 1.890022e-05f, 1.810522e-05f, 1.733038e-05f, 1.657508e-05f, 1.583853e-05f, 1.512087e-05f, 1.442294e-05f, 1.374556e-05f, 1.308958e-05f, 1.245502e-05f, 1.184169e-05f, 1.125014e-05f, 1.068090e-05f, 1.013448e-05f, 9.611294e-06f, 9.110484e-06f, 8.630689e-06f, 8.170554e-06f, 7.728724e-06f, 7.304463e-06f, 6.897651e-06f, 6.507858e-06f, 6.134652e-06f, 5.777600e-06f, 5.436268e-06f, 5.110338e-06f, 4.799553e-06f, 4.503654e-06f, 4.222384e-06f, 3.955167e-06f, 3.701922e-06f, 3.463135e-06f, 3.239290e-06f, 3.030872e-06f, 2.837901e-06f, 2.659272e-06f, 2.493779e-06f, 2.340217e-06f, 2.197382e-06f, 2.064855e-06f, 1.941759e-06f, 1.826203e-06f, 1.716297e-06f, 1.610151e-06f, 1.506324e-06f, 1.405300e-06f, 1.308075e-06f, 1.215643e-06f, 1.129000e-06f, 1.048332e-06f, 9.730416e-07f, 9.029452e-07f, 8.378616e-07f, 7.776082e-07f, 7.220846e-07f, 6.710942e-07f, 6.243100e-07f, 5.814051e-07f, 5.420526e-07f, 5.060665e-07f, 4.731756e-07f, 4.429245e-07f, 4.148577e-07f, 3.885199e-07f, 3.635581e-07f, 3.399406e-07f, 3.176940e-07f, 2.968449e-07f, 2.774195e-07f, 2.593422e-07f, 2.424580e-07f, 2.266755e-07f, 2.119030e-07f, 1.980486e-07f, 1.850335e-07f, 1.728147e-07f, 1.613542e-07f, 1.506142e-07f, 1.405567e-07f, 1.311322e-07f, 1.223021e-07f, 1.140453e-07f, 1.063404e-07f, 9.916635e-08f, 9.249745e-08f, 8.629545e-08f, 8.052016e-08f, 7.513138e-08f, 7.008892e-08f, 6.536101e-08f, 6.093095e-08f, 5.678112e-08f, 5.289390e-08f, 4.925167e-08f, 4.583376e-08f, 4.262664e-08f, 3.962346e-08f, 3.681737e-08f, 3.420150e-08f, 3.176577e-08f, 2.949800e-08f, 2.738825e-08f, 2.542655e-08f, 2.360292e-08f, 2.190770e-08f, 2.033389e-08f, 1.887555e-08f, 1.752673e-08f, 1.628147e-08f, 1.513334e-08f, 1.407503e-08f, 1.309920e-08f, 1.219855e-08f, 1.136577e-08f, 1.059475e-08f, 9.880871e-09f, 9.219118e-09f, 8.604444e-09f, 8.031811e-09f, 7.496358e-09f, 6.995442e-09f, 6.527362e-09f, 6.090412e-09f, 5.682885e-09f, 5.302309e-09f, 4.946535e-09f, 4.614351e-09f, 4.304546e-09f, 4.015906e-09f, 3.747010e-09f, 3.496407e-09f, 3.262798e-09f, 3.044905e-09f, 2.841443e-09f, 2.651184e-09f, 2.473339e-09f, 2.307274e-09f, 2.152356e-09f, 2.007953e-09f, 1.873321e-09f, 1.747757e-09f, 1.630692e-09f, 1.521554e-09f, 1.419774e-09f, 1.324802e-09f, 1.236174e-09f, 1.153453e-09f, 1.076200e-09f, 1.003976e-09f, 9.363384e-10f, 8.730147e-10f, 8.138235e-10f, 7.585831e-10f, 7.071120e-10f, 6.591737e-10f, 6.145093e-10f, 5.729011e-10f, 5.341340e-10f, 4.979912e-10f, 4.642700e-10f, 4.328199e-10f, 4.035032e-10f, 3.761823e-10f, 3.507193e-10f, 3.269708e-10f, 3.048207e-10f, 2.841727e-10f, 2.649303e-10f, 2.469971e-10f, 2.302724e-10f, 2.146739e-10f, 2.001323e-10f, 1.865827e-10f, 1.739531e-10f, 1.621734e-10f, 1.511863e-10f, 1.409441e-10f, 1.313991e-10f, 1.225041e-10f, 1.142089e-10f, 1.064729e-10f, 9.926106e-11f, 9.254179e-11f, 8.627851e-11f, 8.043663e-11f, 7.498768e-11f, 6.990805e-11f, 6.517415e-11f, 6.076236e-11f, 5.664790e-11f, 5.281054e-11f, 4.923349e-11f, 4.589994e-11f, 4.279307e-11f};
-static const float cie_zbar_data[471] = {5.743051e-08f, 6.451616e-08f, 7.250075e-08f, 8.148978e-08f, 9.158871e-08f, 1.029030e-07f, 1.156556e-07f, 1.300718e-07f, 1.462606e-07f, 1.643309e-07f, 1.843916e-07f, 2.063535e-07f, 2.308031e-07f, 2.588640e-07f, 2.916595e-07f, 3.303131e-07f, 3.766694e-07f, 4.302674e-07f, 4.887724e-07f, 5.498497e-07f, 6.111646e-07f, 6.711644e-07f, 7.339174e-07f, 8.055197e-07f, 8.920675e-07f, 9.996557e-07f, 1.133810e-06f, 1.293951e-06f, 1.477033e-06f, 1.680006e-06f, 1.899822e-06f, 2.133046e-06f, 2.388078e-06f, 2.679622e-06f, 3.022378e-06f, 3.431049e-06f, 3.926397e-06f, 4.501176e-06f, 5.128085e-06f, 5.779819e-06f, 6.429073e-06f, 7.057891e-06f, 7.709348e-06f, 8.447681e-06f, 9.337123e-06f, 1.044191e-05f, 1.180763e-05f, 1.342683e-05f, 1.528418e-05f, 1.736435e-05f, 1.965202e-05f, 2.214330e-05f, 2.488353e-05f, 2.793113e-05f, 3.134454e-05f, 3.518223e-05f, 3.943755e-05f, 4.410468e-05f, 4.924326e-05f, 5.491292e-05f, 6.117330e-05f, 6.807935e-05f, 7.549192e-05f, 8.317957e-05f, 9.091086e-05f, 9.845435e-05f, 1.056857e-04f, 1.126151e-04f, 1.192125e-04f, 1.254479e-04f, 1.312914e-04f, 1.366957e-04f, 1.416389e-04f, 1.461290e-04f, 1.501741e-04f, 1.537823e-04f, 1.569513e-04f, 1.596888e-04f, 1.620178e-04f, 1.639609e-04f, 1.655412e-04f, 1.667716e-04f, 1.676792e-04f, 1.683084e-04f, 1.687035e-04f, 1.689088e-04f, 1.689437e-04f, 1.688235e-04f, 1.685865e-04f, 1.682708e-04f, 1.679148e-04f, 1.675499e-04f, 1.671501e-04f, 1.666673e-04f, 1.660535e-04f, 1.652608e-04f, 1.642620e-04f, 1.630585e-04f, 1.616447e-04f, 1.600149e-04f, 1.581637e-04f, 1.561102e-04f, 1.538252e-04f, 1.512298e-04f, 1.482456e-04f, 1.447939e-04f, 1.408153e-04f, 1.364007e-04f, 1.316969e-04f, 1.268509e-04f, 1.220093e-04f, 1.172509e-04f, 1.125513e-04f, 1.079024e-04f, 1.032961e-04f, 9.872439e-05f, 9.420439e-05f, 8.976512e-05f, 8.541646e-05f, 8.116827e-05f, 7.703043e-05f, 7.300974e-05f, 6.911795e-05f, 6.537220e-05f, 6.178967e-05f, 5.838753e-05f, 5.517807e-05f, 5.215424e-05f, 4.930417e-05f, 4.661596e-05f, 4.407775e-05f, 4.168470e-05f, 3.943514e-05f, 3.732199e-05f, 3.533819e-05f, 3.347665e-05f, 3.172918e-05f, 3.008939e-05f, 2.855299e-05f, 2.711567e-05f, 2.577314e-05f, 2.452400e-05f, 2.335537e-05f, 2.224561e-05f, 2.117314e-05f, 2.011631e-05f, 1.906162e-05f, 1.801463e-05f, 1.698236e-05f, 1.597184e-05f, 1.499011e-05f, 1.403672e-05f, 1.311169e-05f, 1.222274e-05f, 1.137762e-05f, 1.058404e-05f, 9.845415e-06f, 9.159648e-06f, 8.526239e-06f, 7.944694e-06f, 7.414514e-06f, 6.936858e-06f, 6.507543e-06f, 6.118073e-06f, 5.759951e-06f, 5.424678e-06f, 5.107663e-06f, 4.808457e-06f, 4.524774e-06f, 4.254329e-06f, 3.994837e-06f, 3.743480e-06f, 3.499807e-06f, 3.265074e-06f, 3.040541e-06f, 2.827465e-06f, 2.625810e-06f, 2.434656e-06f, 2.253933e-06f, 2.083574e-06f, 1.923510e-06f, 1.773614e-06f, 1.633596e-06f, 1.503146e-06f, 1.381953e-06f, 1.269706e-06f, 1.166162e-06f, 1.070900e-06f, 9.833514e-07f, 9.029416e-07f, 8.290990e-07f, 7.613688e-07f, 6.994375e-07f, 6.429451e-07f, 5.915314e-07f, 5.448365e-07f, 5.025383e-07f, 4.642766e-07f, 4.296344e-07f, 3.981950e-07f, 3.695413e-07f, 3.433134e-07f, 3.193785e-07f, 2.976608e-07f, 2.780846e-07f, 2.605739e-07f, 2.449585e-07f, 2.310676e-07f, 2.188253e-07f, 2.081560e-07f, 1.989838e-07f, 1.911886e-07f, 1.846001e-07f, 1.790665e-07f, 1.744361e-07f, 1.705575e-07f, 1.673612e-07f, 1.646638e-07f, 1.621434e-07f, 1.594776e-07f, 1.563445e-07f, 1.525668e-07f, 1.482335e-07f, 1.434199e-07f, 1.382021e-07f, 1.326559e-07f, 1.266548e-07f, 1.203378e-07f, 1.141788e-07f, 1.086515e-07f, 1.042296e-07f, 1.012733e-07f, 9.943504e-08f, 9.812744e-08f, 9.676298e-08f, 9.475419e-08f, 9.178270e-08f, 8.811381e-08f, 8.403559e-08f, 7.983609e-08f, 7.580335e-08f, 7.210415e-08f, 6.857171e-08f, 6.499379e-08f, 6.115814e-08f, 5.685251e-08f, 5.191266e-08f, 4.658116e-08f, 4.125597e-08f, 3.633508e-08f, 3.221642e-08f, 2.911354e-08f, 2.683060e-08f, 2.515155e-08f, 2.386036e-08f, 2.274100e-08f, 2.175051e-08f, 2.090656e-08f, 2.008410e-08f, 1.915804e-08f, 1.800330e-08f, 1.650744e-08f, 1.474754e-08f, 1.288278e-08f, 1.107234e-08f, 9.475419e-09f, 8.161494e-09f, 7.068662e-09f, 6.159022e-09f, 5.394671e-09f, 4.737709e-09f, 4.184345e-09f, 3.740895e-09f, 3.384620e-09f, 3.092777e-09f, 2.842626e-09f, 2.620269e-09f, 2.421917e-09f, 2.239989e-09f, 2.066904e-09f, 1.895084e-09f, 1.718209e-09f, 1.535018e-09f, 1.345509e-09f, 1.149684e-09f, 9.475419e-10f, 7.327657e-10f, 5.116726e-10f, 3.032134e-10f, 1.263389e-10f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f, 0.0000000000f};
 
 glm::vec3 Camera::sensor_response(uint lambda)
 {
-	uint li = lambda - 360;
-	return glm::vec3(cie_xbar_data[li], cie_ybar_data[li], cie_zbar_data[li]) * 256.0f;
+	return cie_xyz_bar[lambda];
 }
 
-glm::vec3 convert_xyz_to_lrgb(const glm::vec3& xyz)
+void Camera::copy_pixel(uint index, uint8_t* target)
 {
-	return glm::vec3(
-		glm::dot(glm::vec3(3.2406f, -1.5372f, -0.4986f), xyz),
-		glm::dot(glm::vec3(-0.9689f, 1.8758f, 0.0415f), xyz),
-		glm::dot(glm::vec3(0.0557f, -0.2040f, 1.0570f), xyz));
-}
-
-void Camera::copy_frame_buffer(uint8_t* target)
-{
-	for(uint i = 0; i < frame_buffer.size(); ++i)
-	{
-	#if 1
-		glm::vec3 out = glm::clamp(convert_xyz_to_lrgb(frame_buffer[i] * _iso * 0.01f), 0.0f, 1.0f);
-		out = glm::max(glm::vec3(0.0f), out - glm::vec3(0.004f));
-		out = (out * (6.2f * out + 0.5f)) / (out * (6.2f * out + 1.7f) + 0.06f);
-	#else
-		glm::vec3 out = frame_buffer[i];
-	#endif
-		
-		uint index = i * 4;
-		target[index + 0] = (uint8_t)(out[0] * 255.0f + 0.5f);
-		target[index + 1] = (uint8_t)(out[1] * 255.0f + 0.5f);
-		target[index + 2] = (uint8_t)(out[2] * 255.0f + 0.5f);
-		target[index + 3] = (uint8_t)(1.0f * 255.0f + 0.5f);
-	}
-}
-
-void Camera::copy_pixel(uint x, uint y, uint8_t* target)
-{
-	uint i = (y * sensor_res.x + x);
-	glm::vec3 out = glm::clamp(convert_xyz_to_lrgb(frame_buffer[i] * _iso * 0.01f), 0.0f, 1.0f);
+	//tonemap
+	glm::vec3 out = xyz_to_lrgb(clean_data_buffer[index]) * _iso * 0.01f * 0.5f;
 	out = glm::max(glm::vec3(0.0f), out - glm::vec3(0.004f));
 	out = (out * (6.2f * out + 0.5f)) / (out * (6.2f * out + 1.7f) + 0.06f);
 
+	//encode
+	out = clamp(out, 0.0f, 1.0f);
 	target[0] = (uint8_t)(out[0] * 255.0f + 0.5f);
 	target[1] = (uint8_t)(out[1] * 255.0f + 0.5f);
 	target[2] = (uint8_t)(out[2] * 255.0f + 0.5f);
 	target[3] = (uint8_t)(1.0f * 255.0f + 0.5f);
+}
+
+void Camera::copy_pixel(uint x, uint y, uint8_t* target)
+{
+	uint index = (y * sensor_res.x + x);
+	copy_pixel(index, target);
+}
+
+void Camera::copy_frame_buffer(uint8_t* target)
+{
+	for(uint i = 0; i < clean_data_buffer.size(); ++i)
+		copy_pixel(i, &target[i * 4]);
 }
 
 void Camera::save_frame_buffer(std::string file_name)
@@ -129,6 +128,14 @@ void Camera::save_frame_buffer(std::string file_name)
 
 	tinydngwriter::DNGImage dng_image;
 	dng_image.SetBigEndian(big_endian);
+
+	uint8_t dng_version[4] = { 1, 4, 0, 0 };
+	dng_image.SetTagByte(tinydngwriter::TIFFTAG_DNG_VERSION, dng_version, 4);
+	dng_image.SetImageDescription("Path Traced Image");
+	const char* camera_model = "Prometheus Virtual Camera";
+	dng_image.SetTagString(tinydngwriter::TIFFTAG_UNIQUE_CAMERA_MODEL, camera_model);
+	double focal_length = _focal_length;
+	dng_image.SetTagRational(37386, &focal_length, 1);
 
 	dng_image.SetSubfileType(false, false, false);
 	dng_image.SetImageWidth(sensor_res.x);
@@ -139,21 +146,17 @@ void Camera::save_frame_buffer(std::string file_name)
 	dng_image.SetSamplesPerPixel(3);
 	uint16_t bps[3] = { 16, 16, 16 };
 	dng_image.SetBitsPerSample(3, bps);
-	dng_image.SetOrientation(1);
+
 	dng_image.SetPlanarConfig(tinydngwriter::PLANARCONFIG_CONTIG);
 	dng_image.SetCompression(tinydngwriter::COMPRESSION_NONE);
 	dng_image.SetPhotometric(tinydngwriter::PHOTOMETRIC_LINEARRAW);
+
+	dng_image.SetOrientation(1);
 	dng_image.SetXResolution(1.0);
-	dng_image.SetYResolution(1.0); // fractioal test
+	dng_image.SetYResolution(1.0/_squeeze);
 	dng_image.SetResolutionUnit(tinydngwriter::RESUNIT_NONE);
-	dng_image.SetImageDescription("Path Traced Image");
 
-	uint8_t dng_version[4] = {1, 4, 0, 0};
-	dng_image.SetTagByte(tinydngwriter::TIFFTAG_DNG_VERSION, dng_version, 4);
-
-	const char* camera_model = "Prometheus Virtual Camera";
-	dng_image.SetTagString(tinydngwriter::TIFFTAG_UNIQUE_CAMERA_MODEL, camera_model);
-
+	//camera calibration matrices
 	uint16_t d65_exif = 21; uint16_t unknown = 0;
 	dng_image.SetTagShort(tinydngwriter::TIFFTAG_CALIBRATION_ILLUMINANT1, &unknown, 1);
 
@@ -181,9 +184,13 @@ void Camera::save_frame_buffer(std::string file_name)
 	buf.resize(sensor_res.x * sensor_res.y * 3);
 	for (size_t i = 0; i < sensor_res.x * sensor_res.y; ++i)
 	{
-		buf[3 * i + 0] = static_cast<uint16_t>(frame_buffer[i].r / exp2f(4.5f - 2.474f) * (1 << 16) * _iso * 0.01f);
-		buf[3 * i + 1] = static_cast<uint16_t>(frame_buffer[i].g / exp2f(4.5f - 2.474f) * (1 << 16) * _iso * 0.01f);
-		buf[3 * i + 2] = static_cast<uint16_t>(frame_buffer[i].b / exp2f(4.5f - 2.474f) * (1 << 16) * _iso * 0.01f);
+		glm::vec3 out = clean_data_buffer[i] / exp2f(4.5f - 2.474f) * _iso * 0.01f;
+
+		out = clamp(out, 0.0f, 1.0f);
+		float max_response = static_cast<float>(static_cast<uint16_t>(~0u));
+		buf[3 * i + 0] = static_cast<uint16_t>(out.r * max_response + 0.5f);
+		buf[3 * i + 1] = static_cast<uint16_t>(out.g * max_response + 0.5f);
+		buf[3 * i + 2] = static_cast<uint16_t>(out.b * max_response + 0.5f);
 	}
 	dng_image.SetImageData(reinterpret_cast<uint8_t*>(buf.data()), buf.size() * sizeof(uint16_t));
 

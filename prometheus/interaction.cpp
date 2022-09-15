@@ -1,193 +1,226 @@
 #include "interaction.hpp"
 
-inline static float f_schlick(const glm::vec3& n, const glm::vec3& wo, float r0)
+//shlick fresnel term
+inline static float f_schlick_r0(float theta, float r0)
 {
-	//return 0.0f;
-	float NdotV = glm::dot(n, wo);
-	return r0 + (1.0f - r0) * powf(1.0f - NdotV, 5.0f);
+	return r0 + (1.0f - r0) * powf(1.0f - theta, 5.0f);
 }
 
-inline static float f_schlick_ior(const glm::vec3& n, const glm::vec3& wo, float ior0, float ior1)
+inline static float f_schlick_ior(float theta, float ior0, float ior1)
 {
 	float r0 = (ior0 - ior1) / (ior0 + ior1);
 	r0 = r0 * r0;
-	return f_schlick(n, wo, r0);
-	//float ndotv = glm::dot(N, V);
-	//return r0 + (1.0f - r0) * std::powf(1.0f - glm::dot(N, V), 5.0f);
+	return f_schlick_r0(theta, r0);
 }
 
-inline static float g_ggx(const glm::vec3& n, const glm::vec3& wo, float a)
+//ggx normal distribution
+inline static float d_ggx(const glm::vec3& n, const glm::vec3& h, float a2)
 {
-	float a2 = a * a;
-	float ndotv = dot(n, wo);
-	float denom = ndotv + sqrt(a2 + (1.0f - a2) * ndotv * ndotv);
-
-	return 2.0f * ndotv / denom;
+	float ndoth = dot(n, h);
+	float d = (ndoth * ndoth) * (a2 - 1.0f) + 1.0f;
+	return a2 / (PI_F * d * d + 1.0e-7f);
 }
 
-inline static float g_smith_ggx(const glm::vec3& n, const glm::vec3& wo, const glm::vec3& wi, float a)
+//smith ggx masking function
+float g_smith_ggx_masking(const glm::vec3& n, const glm::vec3& l, const glm::vec3& v, float a2)
 {
-	return g_ggx(n, wo, a) * g_ggx(n, wi, a);
+	float ndotl = glm::dot(n, l);
+	float ndotv = glm::dot(n, v);
+
+	float denom_c = fast_sqrtf(a2 + (1.0f - a2) * ndotv * ndotv) + ndotv;
+
+	return 2.0f * ndotv / denom_c;
 }
 
-inline static float d_ggx(const glm::vec3& n, const glm::vec3& wm, float a)
+//smith ggx masking shadowing function
+inline static float g_smith_ggx_masking_shadowing(const glm::vec3& n, const glm::vec3& l, const glm::vec3& v, float a2)
 {
-	float a2 = a * a;
-	float ndoth = dot(n, wm);
-	float denom = ndoth * ndoth * (a2 - 1.0f) + 1.0f;
-	denom = PI_F * denom * denom;
+	float ndotl = glm::dot(n, l);
+	float ndotv = glm::dot(n, v);
 
-	return a2 / denom;
+	float denom_a = ndotv * fast_sqrtf(a2 + (1.0f - a2) * ndotl * ndotl);
+	float denom_b = ndotl * fast_sqrtf(a2 + (1.0f - a2) * ndotv * ndotv);
+
+	return 2.0f * ndotl * ndotv / (denom_a + denom_b);
 }
 
-static glm::vec3 gen_arbitrary_tangent(const glm::vec3& normal)
-{
-	if(std::abs(normal[0]) < 0.707106f)
-		return glm::normalize(glm::vec3(1.0f, 0.0f, 0.0f) - normal * normal.x);
-	return glm::normalize(glm::vec3(0.0f, 1.0f, 0.0f) - normal * normal.y);
-}
-
-static glm::mat3 gen_arbitrary_basis(const glm::vec3& normal)
-{
-	glm::vec3 tan = gen_arbitrary_tangent(normal);
-	glm::vec3 bitan = glm::cross(normal, tan);
-	return glm::mat3(tan, bitan, normal);
-}
-
-//====================================================================
-float SmithGGXMasking(glm::vec3 n, glm::vec3 wi, glm::vec3 wo, float a2)
-{
-	float dotNL = glm::dot(n, wi);
-	float dotNV = glm::dot(n, wo);
-	float denomC = fast_sqrtf(a2 + (1.0f - a2) * dotNV * dotNV) + dotNV;
-
-	return 2.0f * dotNV / denomC;
-}
-
-//====================================================================
-float SmithGGXMaskingShadowing(glm::vec3 n, glm::vec3 wi, glm::vec3 wo, float a2)
-{
-	float dotNL = glm::dot(n, wi);
-	float dotNV = glm::dot(n, wo);
-
-	float denomA = dotNV * fast_sqrtf(a2 + (1.0f - a2) * dotNL * dotNL);
-	float denomB = dotNL * fast_sqrtf(a2 + (1.0f - a2) * dotNV * dotNV);
-
-	return 2.0f * dotNL * dotNV / (denomA + denomB);
-}
-
-inline static glm::vec3 ggx_sample_hemisphere(const glm::vec3& wo, float alpha, RandomNumberGenerator& rng)
+inline static glm::vec3 ggx_sample_hemisphere(const glm::vec3& wo, float a, RandomNumberGenerator& rng)
 {
 	//random numbers
 	float u1 = rng.randf();
 	float u2 = rng.randf();
 
 	// stretch view
-	glm::vec3 swo = glm::normalize(glm::vec3(wo. x * alpha, wo.y * alpha, wo.z));
+	glm::vec3 swo = glm::normalize(glm::vec3(wo. x * a, wo.y * a, wo.z));
 
 	// orthonormal basis
 	glm::mat3 basis = gen_arbitrary_basis(swo);
 
 	// sample point with polar coordinates (r, phi)
-	float a = 1.0f / (1.0f + swo.z);
+	float b = 1.0f / (1.0f + swo.z);
 	float r = fast_sqrtf(u1);
-	float phi = (u2 < a) ? (u2 / a) * PI_F : PI_F + (u2 - a) / (1.0f - a) * PI_F;
+	float phi = (u2 < b) ? (u2 / b) * PI_F : PI_F + (u2 - b) / (1.0f - b) * PI_F;
 	float p1 = r * std::cos(phi);
-	float p2 = r * std::sin(phi) * ((u2 < a) ? 1.0f : swo.z);
+	float p2 = r * std::sin(phi) * ((u2 < b) ? 1.0f : swo.z);
 
 	// compute normal
 	glm::vec3 n = p1 * basis[0] + p2 * basis[1] + fast_sqrtf(std::max(0.0f, 1.0f - p1 * p1 - p2 * p2)) * basis[2];
 
 	// unstretch
-	n = glm::normalize(glm::vec3(a * n.x, a * n.y, std::max(0.0f, n.z)));
-	return n;
+	return glm::normalize(glm::vec3(n.x * a, n.y * a, std::max(0.0f, n.z)));;
 }
 
-//390-780
-static const float bias_r[391] = {0.361396f, 0.366205f, 0.371267f, 0.375827f, 0.378931f, 0.379486f, 0.376594f, 0.369558f, 0.358874f, 0.345131f, 0.328252f, 0.308553f, 0.287175f, 0.265202f, 0.243046f, 0.220938f, 0.199347f, 0.178921f, 0.160083f, 0.143044f, 0.127647f, 0.114789f, 0.103316f, 0.0932519f, 0.0843664f, 0.0764577f, 0.0693845f, 0.0631105f, 0.0576046f, 0.0528265f, 0.0487277f, 0.0452465f, 0.0422726f, 0.0397033f, 0.0374551f, 0.03546f, 0.0336564f, 0.0319715f, 0.0303367f, 0.0286933f, 0.0269947f, 0.0252282f, 0.023458f, 0.0217527f, 0.0201632f, 0.0187235f, 0.0174489f, 0.0163281f, 0.0153452f, 0.0144862f, 0.0137382f, 0.0130867f, 0.0125066f, 0.011974f, 0.0114695f, 0.0109771f, 0.0104892f, 0.0100204f, 0.0095868f, 0.00920043f, 0.00887973f, 0.00860521f, 0.00836732f, 0.00817778f, 0.00797728f, 0.00776281f, 0.00752322f, 0.00738176f, 0.00717965f, 0.00696721f, 0.00716956f, 0.00648724f, 0.0062162f, 0.00617034f, 0.00563349f, 0.00523483f, 0.00498377f, 0.00476091f, 0.00454208f, 0.00432748f, 0.00411782f, 0.0039141f, 0.00371758f, 0.0035293f, 0.00335f, 0.00317999f, 0.00301967f, 0.0028705f, 0.00273364f, 0.0026095f, 0.00249856f, 0.00240066f, 0.00231442f, 0.00223838f, 0.00217135f, 0.00211227f, 0.00205992f, 0.00201189f, 0.00196565f, 0.00191883f, 0.00186927f, 0.00181574f, 0.00175995f, 0.00170414f, 0.00165032f, 0.0016003f, 0.00155524f, 0.00151453f, 0.00147725f, 0.00144256f, 0.00140973f, 0.00137819f, 0.00134785f, 0.00131872f, 0.00129082f, 0.00126417f, 0.0012388f, 0.00121491f, 0.00119269f, 0.00117232f, 0.00115396f, 0.00113766f, 0.00112309f, 0.00110984f, 0.00109753f, 0.00108581f, 0.00107439f, 0.00106328f, 0.00105255f, 0.00104227f, 0.00103252f, 0.00102337f, 0.00101489f, 0.00100715f, 0.00100021f, 0.000994125f, 0.000989927f, 0.000991949f, 0.00098671f, 0.000987616f, 0.000990739f, 0.00100096f, 0.000997854f, 0.00100026f, 0.00100583f, 0.00101103f, 0.00101836f, 0.00102584f, 0.0010336f, 0.00104185f, 0.00105078f, 0.00106057f, 0.00107141f, 0.00108347f, 0.00109696f, 0.00111208f, 0.001129f, 0.00114766f, 0.00116797f, 0.00118983f, 0.00121316f, 0.00123798f, 0.00126468f, 0.00129386f, 0.00132607f, 0.00136199f, 0.00140219f, 0.00144657f, 0.00149484f, 0.00154665f, 0.00160156f, 0.00165934f, 0.00172099f, 0.00178799f, 0.00186216f, 0.00194568f, 0.00204086f, 0.00214887f, 0.0022706f, 0.0024071f, 0.00255951f, 0.00272961f, 0.00292172f, 0.00314209f, 0.00339901f, 0.00370368f, 0.004072f, 0.00452542f, 0.0050965f, 0.00583625f, 0.00682876f, 0.00822405f, 0.010285f, 0.0135743f, 0.0193066f, 0.0312896f, 0.0668371f, 0.470558f, 0.910323f, 0.94808f, 0.961821f, 0.969199f, 0.973909f, 0.97721f, 0.979657f, 0.981533f, 0.983005f, 0.984186f, 0.985154f, 0.98596f, 0.986641f, 0.98722f, 0.987712f, 0.988129f, 0.988479f, 0.988771f, 0.989011f, 0.989204f, 0.989267f, 0.989267f, 0.989234f, 0.988677f, 0.989262f, 0.989217f, 0.989084f, 0.98916f, 0.989149f, 0.989267f, 0.989267f, 0.989149f, 0.989011f, 0.988852f, 0.988667f, 0.98845f, 0.988195f, 0.987896f, 0.987548f, 0.987156f, 0.986731f, 0.98628f, 0.985816f, 0.985346f, 0.984871f, 0.984384f, 0.983881f, 0.983356f, 0.982802f, 0.982215f, 0.981592f, 0.980928f, 0.980217f, 0.979453f, 0.978625f, 0.977718f, 0.976718f, 0.97561f, 0.974381f, 0.973034f, 0.971579f, 0.970029f, 0.9684f, 0.966705f, 0.964938f, 0.963082f, 0.961121f, 0.959032f, 0.956796f, 0.954408f, 0.951867f, 0.949174f, 0.946333f, 0.943345f, 0.940204f, 0.936897f, 0.933414f, 0.929741f, 0.925856f, 0.921711f, 0.917244f, 0.912378f, 0.907029f, 0.901115f, 0.894628f, 0.887589f, 0.880036f, 0.872023f, 0.863596f, 0.854704f, 0.845264f, 0.835164f, 0.824272f, 0.812436f, 0.799555f, 0.785586f, 0.770598f, 0.754761f, 0.738237f, 0.721184f, 0.703725f, 0.686169f, 0.669101f, 0.653109f, 0.638216f, 0.624182f, 0.61069f, 0.597407f, 0.584084f, 0.570749f, 0.557518f, 0.544523f, 0.531899f, 0.519754f, 0.507749f, 0.497247f, 0.486917f, 0.477206f, 0.46811f, 0.459397f, 0.450946f, 0.442614f, 0.434312f, 0.426024f, 0.417917f, 0.41017f, 0.40285f, 0.396077f, 0.389957f, 0.384418f, 0.37959f, 0.375506f, 0.372054f, 0.369258f, 0.366975f, 0.365027f, 0.363271f, 0.361612f, 0.360006f, 0.358455f, 0.356958f, 0.355516f, 0.354132f, 0.352813f, 0.351571f, 0.350407f, 0.349324f, 0.348325f, 0.34741f, 0.346552f, 0.345725f, 0.344911f, 0.344095f, 0.343273f, 0.342465f, 0.341692f, 0.340979f, 0.340309f, 0.339714f, 0.339178f, 0.338689f, 0.338239f, 0.33782f, 0.337428f, 0.33706f, 0.336712f, 0.336393f, 0.336072f, 0.335779f, 0.335515f, 0.335288f, 0.335106f, 0.334983f, 0.334886f, 0.334834f, 0.334801f, 0.334777f, 0.334755f, 0.334727f, 0.334691f, 0.334648f, 0.334595f, 0.334533f, 0.334463f, 0.334387f, 0.334321f, 0.334237f, 0.334176f, 0.334102f, 0.334044f, 0.334003f, 0.333961f, 0.333916f};
-static const float bias_g[391] = {0.252276f, 0.235416f, 0.215514f, 0.193362f, 0.170214f, 0.146935f, 0.124521f, 0.104514f, 0.0873769f, 0.0729635f, 0.0610398f, 0.0513191f, 0.043395f, 0.0368826f, 0.0314748f, 0.0269368f, 0.0231021f, 0.0198804f, 0.0171952f, 0.0149726f, 0.0131454f, 0.0116487f, 0.0104087f, 0.00936481f, 0.00847145f, 0.0076938f, 0.00700864f, 0.00641054f, 0.00589653f, 0.00546275f, 0.00510517f, 0.00481771f, 0.00458608f, 0.00439669f, 0.0042384f, 0.00410185f, 0.00397916f, 0.00386436f, 0.00375206f, 0.00363729f, 0.00351578f, 0.00338581f, 0.00325172f, 0.00311853f, 0.00299006f, 0.00286885f, 0.00275664f, 0.00265566f, 0.00256813f, 0.00249615f, 0.00244178f, 0.00240592f, 0.00238445f, 0.00237242f, 0.00236513f, 0.002358f, 0.00234831f, 0.00234037f, 0.00234017f, 0.00235367f, 0.00238787f, 0.00244644f, 0.0025278f, 0.00263166f, 0.00275031f, 0.0028805f, 0.00301828f, 0.00320753f, 0.00336753f, 0.00356966f, 0.00393593f, 0.00404961f, 0.00432111f, 0.00479375f, 0.00495835f, 0.00531691f, 0.00582462f, 0.00647607f, 0.00727758f, 0.00827235f, 0.00952327f, 0.011127f, 0.0132433f, 0.0161529f, 0.0203956f, 0.0271579f, 0.0396332f, 0.0703259f, 0.249921f, 0.879788f, 0.942808f, 0.961784f, 0.970868f, 0.976185f, 0.979669f, 0.982123f, 0.98394f, 0.985344f, 0.986473f, 0.987416f, 0.988234f, 0.988967f, 0.989628f, 0.990222f, 0.99075f, 0.991213f, 0.991616f, 0.991968f, 0.992282f, 0.992565f, 0.992825f, 0.993066f, 0.99329f, 0.993499f, 0.993694f, 0.993876f, 0.994044f, 0.994199f, 0.994341f, 0.994469f, 0.994582f, 0.994683f, 0.994772f, 0.994853f, 0.994928f, 0.994998f, 0.995066f, 0.99513f, 0.995192f, 0.995251f, 0.995307f, 0.995359f, 0.995408f, 0.995453f, 0.995494f, 0.99553f, 0.995543f, 0.995498f, 0.995531f, 0.995543f, 0.99552f, 0.995424f, 0.995514f, 0.995543f, 0.995537f, 0.995543f, 0.995521f, 0.995497f, 0.995473f, 0.995448f, 0.995419f, 0.995388f, 0.995352f, 0.995311f, 0.995265f, 0.995213f, 0.995153f, 0.995087f, 0.995015f, 0.994937f, 0.994854f, 0.994766f, 0.994672f, 0.994569f, 0.994456f, 0.99433f, 0.99419f, 0.994036f, 0.99387f, 0.993693f, 0.993508f, 0.993315f, 0.993112f, 0.992894f, 0.992655f, 0.99239f, 0.992091f, 0.991758f, 0.99139f, 0.990986f, 0.990546f, 0.990069f, 0.989546f, 0.988964f, 0.988309f, 0.987559f, 0.986688f, 0.985665f, 0.984446f, 0.982964f, 0.981121f, 0.978748f, 0.975586f, 0.97107f, 0.964146f, 0.95111f, 0.914978f, 0.511445f, 0.0726668f, 0.0361923f, 0.0237477f, 0.0175699f, 0.0139226f, 0.0115406f, 0.00987937f, 0.00866835f, 0.00775698f, 0.00704976f, 0.00648659f, 0.00602876f, 0.0056502f, 0.0053334f, 0.0050676f, 0.00484482f, 0.00465858f, 0.00450363f, 0.0043756f, 0.00427065f, 0.004214f, 0.00418216f, 0.00415984f, 0.00429506f, 0.00411522f, 0.00410704f, 0.00413798f, 0.00410561f, 0.0041021f, 0.00407205f, 0.00406868f, 0.00410374f, 0.0041469f, 0.00419806f, 0.00425924f, 0.00433278f, 0.00442099f, 0.00452632f, 0.00465035f, 0.00479084f, 0.00494438f, 0.00510723f, 0.00527531f, 0.00544511f, 0.00561717f, 0.00579327f, 0.00597544f, 0.00616594f, 0.00636703f, 0.00658013f, 0.0068066f, 0.00704805f, 0.00730638f, 0.00758421f, 0.00788597f, 0.00821681f, 0.00858222f, 0.00898824f, 0.00943989f, 0.00993577f, 0.0104722f, 0.0110443f, 0.0116461f, 0.0122722f, 0.0129255f, 0.0136118f, 0.0143378f, 0.0151115f, 0.0159405f, 0.016827f, 0.0177715f, 0.0187736f, 0.0198324f, 0.0209474f, 0.0221217f, 0.0233599f, 0.0246669f, 0.0260482f, 0.0275121f, 0.0290777f, 0.0307696f, 0.0326167f, 0.0346534f, 0.0369125f, 0.0394004f, 0.042113f, 0.0450406f, 0.048167f, 0.051478f, 0.0549973f, 0.0587615f, 0.0628159f, 0.067214f, 0.072014f, 0.0772557f, 0.0829688f, 0.0891659f, 0.0958389f, 0.102963f, 0.11047f, 0.118283f, 0.126264f, 0.134161f, 0.14171f, 0.148883f, 0.155767f, 0.162488f, 0.169197f, 0.176016f, 0.18294f, 0.18992f, 0.196899f, 0.203808f, 0.210578f, 0.217139f, 0.223498f, 0.229584f, 0.235393f, 0.240927f, 0.24629f, 0.251569f, 0.25684f, 0.262161f, 0.267542f, 0.272874f, 0.278032f, 0.282971f, 0.287594f, 0.291811f, 0.295674f, 0.299067f, 0.301955f, 0.304417f, 0.306422f, 0.308067f, 0.309475f, 0.310752f, 0.311964f, 0.31314f, 0.314281f, 0.315387f, 0.316455f, 0.317485f, 0.318469f, 0.319398f, 0.320271f, 0.321086f, 0.321839f, 0.32253f, 0.32318f, 0.323806f, 0.324425f, 0.325046f, 0.325672f, 0.326289f, 0.32688f, 0.327423f, 0.32794f, 0.328396f, 0.328809f, 0.329185f, 0.329532f, 0.329854f, 0.330157f, 0.330441f, 0.33071f, 0.330954f, 0.331205f, 0.331431f, 0.331636f, 0.331811f, 0.331952f, 0.332045f, 0.332122f, 0.332163f, 0.332188f, 0.332206f, 0.332224f, 0.332246f, 0.332273f, 0.332307f, 0.332348f, 0.332396f, 0.33245f, 0.332508f, 0.332557f, 0.332624f, 0.332669f, 0.332728f, 0.332772f, 0.332811f, 0.332834f, 0.332871f};
-static const float bias_b[391] = {0.386328f, 0.398378f, 0.413220f, 0.430811f, 0.450855f, 0.473579f, 0.498885f, 0.525928f, 0.55375f, 0.581906f, 0.610709f, 0.640128f, 0.66943f, 0.697916f, 0.725479f, 0.752125f, 0.777551f, 0.801199f, 0.822722f, 0.841984f, 0.859207f, 0.873563f, 0.886275f, 0.897383f, 0.907162f, 0.915848f, 0.923607f, 0.930479f, 0.936499f, 0.941711f, 0.946167f, 0.949936f, 0.953141f, 0.9559f, 0.958306f, 0.960438f, 0.962364f, 0.964164f, 0.965911f, 0.967669f, 0.96949f, 0.971386f, 0.97329f, 0.975129f, 0.976847f, 0.978408f, 0.979794f, 0.981016f, 0.982087f, 0.983018f, 0.98382f, 0.984507f, 0.985109f, 0.985654f, 0.986165f, 0.986665f, 0.987162f, 0.987639f, 0.988073f, 0.988446f, 0.988732f, 0.988948f, 0.989105f, 0.989191f, 0.989272f, 0.989357f, 0.989459f, 0.989411f, 0.989453f, 0.989463f, 0.988895f, 0.989463f, 0.989463f, 0.989036f, 0.989408f, 0.989448f, 0.989192f, 0.988763f, 0.98818f, 0.9874f, 0.986359f, 0.984959f, 0.983039f, 0.980318f, 0.976254f, 0.969662f, 0.957347f, 0.926804f, 0.747345f, 0.117603f, 0.0546934f, 0.0358154f, 0.0268177f, 0.0215765f, 0.0181592f, 0.0157647f, 0.0139998f, 0.0126438f, 0.0115615f, 0.0106656f, 0.0098968f, 0.00921691f, 0.00861161f, 0.00807419f, 0.00760015f, 0.00718644f, 0.00682893f, 0.006517f, 0.00624074f, 0.00599235f, 0.00576564f, 0.00555609f, 0.00536188f, 0.00518187f, 0.005015f, 0.00486033f, 0.00471721f, 0.00458587f, 0.00446649f, 0.00435908f, 0.00426354f, 0.0041794f, 0.00410455f, 0.00403688f, 0.00397456f, 0.00391596f, 0.00385989f, 0.00380623f, 0.00375507f, 0.00370652f, 0.00366064f, 0.00361755f, 0.00357736f, 0.00354019f, 0.00350619f, 0.00347549f, 0.00346686f, 0.00351054f, 0.00348176f, 0.00346917f, 0.00348921f, 0.0035753f, 0.00348858f, 0.00345653f, 0.00345681f, 0.00344575f, 0.003461f, 0.00347669f, 0.00349296f, 0.00351044f, 0.0035298f, 0.00355166f, 0.00357657f, 0.00360505f, 0.0036377f, 0.00367511f, 0.00371773f, 0.00376526f, 0.00381724f, 0.00387324f, 0.00393282f, 0.00399586f, 0.00406328f, 0.00413689f, 0.00421776f, 0.00430762f, 0.00440771f, 0.00451739f, 0.00463541f, 0.00476042f, 0.00489087f, 0.00502577f, 0.00516719f, 0.00531829f, 0.00548268f, 0.00566453f, 0.00586771f, 0.00609281f, 0.00633941f, 0.00660685f, 0.00689421f, 0.00720128f, 0.00753232f, 0.00789357f, 0.00829245f, 0.00873696f, 0.00923995f, 0.00980926f, 0.0104579f, 0.0112001f, 0.0120504f, 0.0130282f, 0.0141287f, 0.0153556f, 0.0165471f, 0.0176007f, 0.018185f, 0.0179968f, 0.0170106f, 0.0157272f, 0.0144309f, 0.013231f, 0.0121687f, 0.0112495f, 0.0104639f, 0.0097985f, 0.00923843f, 0.00876421f, 0.00835926f, 0.00801085f, 0.00770902f, 0.00744664f, 0.00721993f, 0.00702596f, 0.00686195f, 0.00672536f, 0.00661382f, 0.00652509f, 0.00651862f, 0.00655043f, 0.00660579f, 0.00702791f, 0.00662289f, 0.0066763f, 0.0067782f, 0.00673465f, 0.00674846f, 0.00666053f, 0.00666398f, 0.00674679f, 0.00684236f, 0.00695039f, 0.00707415f, 0.00721739f, 0.00738396f, 0.00757789f, 0.00780196f, 0.00805276f, 0.00832494f, 0.00861256f, 0.00890897f, 0.00920845f, 0.00951193f, 0.00982238f, 0.0101432f, 0.0104782f, 0.0108313f, 0.0112049f, 0.0116017f, 0.0120244f, 0.0124765f, 0.0129625f, 0.0134895f, 0.0140657f, 0.0146998f, 0.0154016f, 0.0161792f, 0.0170302f, 0.0179485f, 0.0189266f, 0.0199542f, 0.0210227f, 0.0221368f, 0.0233061f, 0.0245417f, 0.0258566f, 0.0272633f, 0.0287651f, 0.0303618f, 0.0320525f, 0.0338351f, 0.0357076f, 0.0376747f, 0.0397427f, 0.041919f, 0.0442113f, 0.0466319f, 0.0492108f, 0.0519869f, 0.0550052f, 0.0583177f, 0.0619725f, 0.0659719f, 0.0702982f, 0.0749239f, 0.0798104f, 0.0849255f, 0.0902985f, 0.0959746f, 0.10202f, 0.108514f, 0.11555f, 0.12319f, 0.131446f, 0.140236f, 0.1494f, 0.1588f, 0.168346f, 0.177991f, 0.187567f, 0.196738f, 0.205181f, 0.212901f, 0.220051f, 0.226821f, 0.233396f, 0.2399f, 0.246312f, 0.252562f, 0.258578f, 0.264293f, 0.269668f, 0.275112f, 0.279255f, 0.283499f, 0.287402f, 0.290963f, 0.294312f, 0.297485f, 0.300545f, 0.303527f, 0.306434f, 0.309209f, 0.311798f, 0.314179f, 0.316329f, 0.318231f, 0.319908f, 0.321343f, 0.322539f, 0.323529f, 0.324319f, 0.324958f, 0.325497f, 0.325977f, 0.326424f, 0.326853f, 0.327263f, 0.327655f, 0.328028f, 0.328383f, 0.328718f, 0.329031f, 0.329321f, 0.32959f, 0.329835f, 0.330059f, 0.330268f, 0.330468f, 0.330663f, 0.330859f, 0.331054f, 0.331245f, 0.331427f, 0.331597f, 0.33175f, 0.331888f, 0.332012f, 0.332124f, 0.332228f, 0.332323f, 0.332413f, 0.332497f, 0.332576f, 0.33265f, 0.33272f, 0.332786f, 0.332846f, 0.332896f, 0.332937f, 0.332967f, 0.332986f, 0.332998f, 0.333005f, 0.33301f, 0.333015f, 0.333021f, 0.333029f, 0.333039f, 0.333051f, 0.333064f, 0.33308f, 0.333096f, 0.333113f, 0.33313f, 0.333145f, 0.333159f, 0.333172f, 0.333173f, 0.333192f, 0.333199f};
-
-float SurfaceInteraction::sample_radiance(uint lambda) const
+float Interaction::sample_radiance(uint lambda) const
 {
-	uint li = lambda - 390;
-	float bias = bias_r[li] * emission.r + bias_g[li] * emission.g + bias_b[li] * emission.b;
-	return bias * d65[lambda - 300];
+	return glm::dot(bias_rgb[lambda], emission) * d65[lambda];
 }
 
-
-float SurfaceInteraction::sample_bsdf(const glm::vec3& wo, uint lambda, RandomNumberGenerator& rng, glm::vec3& wi) const
+float evaluate_rayleigh_phase(float cos_theta)
 {
-	uint li = lambda - 390;
-	glm::vec3 bias(bias_r[li], bias_g[li], bias_b[li]);
+	return 0.25f / PI_F * 0.75f * (1.0f + cos_theta * cos_theta);
+}
 
-	glm::mat3 tbn = gen_arbitrary_basis(n);
-
-	float r0 = glm::mix(0.04f, 0.8f, metalness);
-	float f = f_schlick(n, wo, r0);
-	if(rng.randf() < f)
+glm::vec3 sample_rayleigh_phase(RandomNumberGenerator& rng)
+{
+	float cos_theta;
+	do
 	{
-		float a = roughness;
+		cos_theta = 2.0f * rng.randf() - 1.0f;
+	} while (rng.randf() > (0.5f * (1.0f + cos_theta * cos_theta)));
+
+	float phi = rng.randf() * PI_F * 2.0f;
+	float sin_theta = fast_sqrtf(1.0f - cos_theta * cos_theta);
+	return glm::vec3(sin_theta * cos(phi), sin_theta * sin(phi), cos_theta);
+}
+
+
+float evaluate_henyey_greenstein_phase(float g, float cos_theta)
+{
+	float g2 = g * g;
+	float d = 1.0f + g2 - 2.0f * g * cos_theta;
+	d = fast_sqrtf(std::abs(d * d * d));
+	return 0.25f / PI_F * (1.0f - g2) / d;
+}
+
+glm::vec3 sample_henyey_greenstein_phase(float g, RandomNumberGenerator& rng)
+{
+	float cos_theta;
+	if (std::abs(g) < 1.0e-3f)
+	{
+		cos_theta = rng.randf() * 2.0f - 1.0f;
+	}
+	else 
+	{
+		float g2 = g * g;
+		float sqr_term = (1.0f - g2) / (1.0f - g + 2.0f * g * rng.randf());
+		cos_theta = (1.0f + g2 - sqr_term * sqr_term) / (2.0f * g);
+	}
+	cos_theta = glm::clamp(cos_theta, -1.0f, 1.0f);
+
+	float phi = rng.randf() * PI_F * 2.0f;
+	float sin_theta = fast_sqrtf(1.0f - cos_theta * cos_theta);
+	return glm::vec3(sin_theta * cos(phi), sin_theta * sin(phi), cos_theta);
+}
+
+float Interaction::sample_bsdf(const glm::vec3& wo, uint lambda, RandomNumberGenerator& rng, glm::vec3& wi, float& pdf) const
+{
+	glm::vec3 bias = bias_rgb[lambda];
+	switch (type)
+	{
+	case SURFACE:
+	{
+		glm::mat3 tbn = gen_arbitrary_basis(n);
 		glm::mat3 itbn = glm::transpose(tbn);
-		wi = tbn * ggx_sample_hemisphere(itbn * wo, a, rng);
-		if(glm::dot(n, wi) > 0.0f) 
+
+		float a = roughness * roughness;
+		float a2 = a * a;
+		glm::vec3 wm = tbn * ggx_sample_hemisphere(itbn * wo, a, rng);
+		wi = glm::reflect(-wo, wm);
+		
+		if (glm::dot(n, wi) <= 0.0f)
 		{
-			glm::vec3 sc = glm::mix(glm::vec3(1.0f), albedo, metalness);
-			return glm::dot(sc, bias) * g_smith_ggx(n, wo, wi, a);
+			pdf = 0.0f;
+			return 0.0f;
 		}
-		else return 0.0f;
+
+		float r0 = glm::mix(0.04f, 0.8f, metalness);
+		float f = f_schlick_r0(glm::dot(wi, wm), r0);
+		if (rng.randf() < f)
+		{
+			float g1 = g_smith_ggx_masking(n, wi, wo, a2);
+			float g2 = g_smith_ggx_masking_shadowing(n, wi, wo, a2);
+			pdf = f * g1 * glm::dot(wo, wm) * d_ggx(n, wm, a2) / glm::dot(wo, n);
+
+			glm::vec3 sc = glm::mix(glm::vec3(1.0f), albedo, metalness);
+			return glm::dot(sc, bias) * g1 / g2;
+		}
+		else
+		{
+			wi = tbn * rng.cos_sample_hemisphere();
+			pdf = (1.0f - f) * glm::dot(wi, n) * (0.5f / PI_F);
+			
+			glm::vec3 dc = glm::mix(albedo, glm::vec3(0.0f), metalness);
+			return glm::dot(dc, bias);
+		}
 	}
-	else
+
+	case VOLUME:
 	{
-		glm::vec3 dc = glm::mix(albedo, glm::vec3(0.0f), metalness);
-		wi = tbn * rng.cos_sample_hemisphere();
-		return glm::dot(dc, bias);
+		if (phase == RAYLEIGH)
+		{
+			wi = gen_arbitrary_basis(-wo) * sample_rayleigh_phase(rng);
+			pdf = evaluate_rayleigh_phase(glm::dot(-wo, wi));
+		}
+		else if (phase == MEI)
+		{
+			wi = gen_arbitrary_basis(-wo) * sample_henyey_greenstein_phase(anisotropy, rng);
+			pdf = evaluate_henyey_greenstein_phase(anisotropy, glm::dot(-wo, wi));
+		}
+		return glm::dot(albedo, bias);
+	}
 	}
 }
 
-float SurfaceInteraction::evaluate_bsdf(const glm::vec3& wo, const glm::vec3& wi, uint lambda) const
+float Interaction::evaluate_bsdf(const glm::vec3& wo, const glm::vec3& wi, uint lambda) const
 {
-	uint li = lambda - 390;
-	glm::vec3 bias(bias_r[li], bias_g[li], bias_b[li]);
+	glm::vec3 bias = bias_rgb[lambda];
+	switch (type)
+	{
+	case SURFACE:
+	{
+		if (glm::dot(wi, n) <= 0.0f) return 0.0f;
 
-	glm::vec3 dc = glm::mix(albedo, glm::vec3(0.0f), metalness);
-	float diff = glm::dot(dc, bias) * glm::max(0.0f, glm::dot(n, wi));
+		glm::vec3 wmr = glm::normalize(wo + wi);
+		float r0 = glm::mix(0.04f, 0.8f, metalness);
+		float f = f_schlick_r0(glm::dot(wi, wmr), r0);
 
-	float a = roughness;
-	glm::vec3 sc = glm::mix(glm::vec3(1.0f), albedo, metalness);
-	glm::vec3 wm = glm::normalize(wo + wi);
-	float spec = glm::dot(sc, bias) * g_smith_ggx(n, wo, wi, a) * d_ggx(n, wm, a) / (4.0f * glm::dot(wi, n) * glm::dot(wo, n));
+		float a = roughness * roughness;
+		float a2 = a * a;
+		float r = f * d_ggx(n, wmr, a2) * g_smith_ggx_masking_shadowing(n, wi, wo, a2) / (4.0f * glm::dot(wi, n) * glm::dot(wo, n));
+		
+		//float iori = 0.0f;
+		//float iort = 0.0f;
+		//glm::vec3 wmt = -glm::normalize(wo + wi);
+		//float d = (iori * glm::dot(wi, wmt) * iort * glm::dot(wo, wmt));
+		//float t = (glm::dot(wi, wmt) * glm::dot(wo, wmt)) / (glm::dot(wi, n) * glm::dot(wo, n)) *
+		//	(iort * iort * (1.0f - f_schlick_ior(glm::dot(wi, wmt), iort, iori)) * g_smith_ggx_masking_shadowing(n, wi, wo, a2) * d_ggx(n, wmt, a2)) / (d * d);
 
-	float r0 = glm::mix(0.04f, 0.8f, metalness);
-	float f = f_schlick(n, wo, r0);
-	return f * spec + (1.0f - f) * diff;
-}
+		float d = (1.0f - f) * glm::dot(wi, n) * (0.5f / PI_F);
 
+		glm::vec3 rc = glm::mix(glm::vec3(1.0f), albedo, metalness);
+		glm::vec3 dc = glm::mix(albedo, glm::vec3(0.0f), metalness);
+		return glm::dot(rc, bias) * r + glm::dot(dc, bias) * d;
+	}
 
+	case VOLUME:
+	{
+		float cos_theta = glm::dot(-wo, wi);
 
+		float throughput = 0.0f;
+		if (phase == RAYLEIGH) throughput = evaluate_rayleigh_phase(cos_theta);
+		else if (phase == MEI) throughput = evaluate_henyey_greenstein_phase(anisotropy, cos_theta);
 
-
-float VolumeInteraction::sample_radiance(uint lambda) const
-{
-	uint li = lambda - 390;
-	glm::vec3 bias(bias_r[li], bias_g[li], bias_b[li]);
-
-	return 0.0f;
-}
-
-float VolumeInteraction::sample_bsdf(const glm::vec3& wo, uint lambda, RandomNumberGenerator& rng, glm::vec3& wi) const
-{
-	uint li = lambda - 390;
-	glm::vec3 bias(bias_r[li], bias_g[li], bias_b[li]);
-
-	wi = rng.sample_sphere();
-	return glm::dot(albedo, bias);
-}
-
-float VolumeInteraction::evaluate_bsdf(const glm::vec3& wo, const glm::vec3& wi, uint lambda) const
-{
-	uint li = lambda - 390;
-	glm::vec3 bias(bias_r[li], bias_g[li], bias_b[li]);
-
-	return glm::dot(albedo, bias) * (1.0f / (4.0f * PI_F));
+		return glm::dot(albedo, bias) * throughput;
+	}
+	}
 }

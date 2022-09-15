@@ -53,6 +53,7 @@ float RandomNumberGenerator::_build_float(uint32_t u)
 
 uint RandomNumberGenerator::sample_spectrum()
 {
+	//390 - 780
 	return (randi() % 391) + 390;
 }
 
@@ -80,7 +81,17 @@ glm::vec3 RandomNumberGenerator::sample_sphere()
 	glm::vec3 r;
 	do
 	{
-		r = randv3();
-	} while (glm::length2(r) < 0.001f);
+		r = randv3() * 2.0f - glm::vec3(1.0f);
+	} while (glm::length2(r) < 0.01f);
 	return glm::normalize(r);
+}
+
+float RandomNumberGenerator::sample_gaussian()
+{
+	float u1 = 0.0f, u2 = 0.0f;
+	while (u1 == 0.0f || u2 == 0.0f) {
+		u1 = randf();
+		u2 = randf();
+	}
+	return fast_sqrtf(-2.0f * logf(u1)) * cosf(2.0f * PI_F * u2);
 }

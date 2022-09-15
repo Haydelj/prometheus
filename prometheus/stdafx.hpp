@@ -23,6 +23,7 @@
 
 //stl
 #include <algorithm>
+#include <map>
 #include <unordered_map>
 #include <barrier>
 #include <cstdio>
@@ -81,4 +82,18 @@ inline void _fast_sort4(T const in[4], T out[4])
 	T r2 = std::max(n13, x02);
 	if(ascending) { out[0] = r0; out[1] = r1; out[2] = r2; out[3] = r3; }
 	else { out[0] = r3; out[1] = r2; out[2] = r1; out[3] = r0; }
+}
+
+inline glm::vec3 gen_arbitrary_tangent(const glm::vec3& normal)
+{
+	if (std::abs(normal[0]) < 0.707106f)
+		return glm::normalize(glm::vec3(1.0f, 0.0f, 0.0f) - normal * normal.x);
+	return glm::normalize(glm::vec3(0.0f, 1.0f, 0.0f) - normal * normal.y);
+}
+
+inline glm::mat3 gen_arbitrary_basis(const glm::vec3& normal)
+{
+	glm::vec3 tan = gen_arbitrary_tangent(normal);
+	glm::vec3 bitan = glm::cross(normal, tan);
+	return glm::mat3(tan, bitan, normal);
 }

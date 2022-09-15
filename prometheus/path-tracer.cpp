@@ -12,7 +12,7 @@ PathTracer::PathTracer(Scene* scene, Camera* camera) : _scene(scene), _camera(ca
 #ifdef _DEBUG
 	_threads(1, nullptr),
 #else
-	_threads(std::thread::hardware_concurrency(), nullptr),
+	_threads(std::thread::hardware_concurrency() - 1, nullptr),
 #endif
 	_barrier(_threads.size())
 {
@@ -28,9 +28,6 @@ PathTracer::PathTracer(Scene* scene, Camera* camera) : _scene(scene), _camera(ca
 		_threads[i] = _new std::thread(&PathTracer::_thread_work, this, i);
 
 	_thread_stats.resize(_threads.size());
-
-	packed_nodes = _new PackedBVHNode[_scene->mesh.bvh->nodes.size()];
-	gen_packed_bvh_4(*_scene->mesh.bvh, packed_nodes);
 }
 
 PathTracer::~PathTracer()
@@ -42,8 +39,6 @@ PathTracer::~PathTracer()
 
 	for(std::thread* thread : _threads)
 		delete thread;
-
-	delete[] packed_nodes;
 }
 
 void PathTracer::generate_tiles()
@@ -126,15 +121,17 @@ void PathTracer::_cast_tile(uint tile_x, uint tile_y, uint thread_index)
 			Hit hit; hit.t = ray.t_max;
 
 			glm::vec3 color(0.0f); _thread_stats[thread_index].ray_count++;
-			if(intersect(ray, packed_nodes, _scene->mesh, hit))
+
+			if(__intersect(ray, _scene->packed_nodes, _scene->mesh, hit))
 			{
 				glm::vec3 wo = -glm::normalize(ray.d);
-				SurfaceInteraction interaction = _scene->gen_interaction(hit);
-				color += interaction.emission + interaction.albedo * glm::dot(wo, interaction.n);
+				Interaction interaction = _scene->gen_interaction(ray, hit);
+				//color += interaction.n * 0.5f + 0.5f;
+				color += interaction.albedo * glm::dot(wo, interaction.n) + interaction.emission;
 			}
 
 			uint tile_index = y * TILE_SIZE + x;
-			tile_frame_buffer[tile_index] = color;
+			tile_frame_buffer[tile_index] = lrgb_to_xyz(color);
 		}
 	}
 
@@ -144,19 +141,33 @@ void PathTracer::_cast_tile(uint tile_x, uint tile_y, uint thread_index)
 		{
 			uint tile_index = y * TILE_SIZE + x;
 			uint frame_index = (tile_y + y) * _camera->sensor_res.x + (tile_x + x);
-			_camera->frame_buffer[frame_index] = tile_frame_buffer[tile_index];
+			_camera->clean_data_buffer[frame_index] = tile_frame_buffer[tile_index];
 		}
 	}
 }
 
 #include "volume.hpp"
 
+/*
+float PathTracer::preform_nee(const Interaction& interaction, const glm::vec3& pos, const glm::vec3 wo, uint lambda, RandomNumberGenerator& rng)
+{
+	Hit light_hit;
+	glm::vec3 wi;
+	float light_pdf = _scene->sample_mesh_light(pos, rng, light_hit, wi);
+	Ray light_ray(pos, ray.t_min, wi, light_hit.t); uint light_id = light_hit.id;
+	light_hit.t = light_ray.t_max;
+	intersect(light_ray, packed_nodes, _scene->mesh, light_hit); _thread_stats[thread_index].ray_count++;
+	if (light_id == light_hit.id && !volume.intersect(light_ray, light_hit, rng))
+	{
+		Interaction light_interaction = _scene->gen_interaction(light_ray, light_hit);
+		return interaction.evaluate_bsdf(wo, wi, lambda) * light_interaction.sample_radiance(lambda) / light_pdf;
+	}
+	return 0.0f;
+}
+*/
+
 void PathTracer::_trace_tile(uint tile_x, uint tile_y, uint thread_index)
 {
-	Volume volume;
-	volume.max_density = 0.5f;
-	
-	glm::vec3 tile_frame_buffer[TILE_SIZE * TILE_SIZE];
 	for (uint y = 0; y < TILE_SIZE; ++y)
 	{
 		for (uint x = 0; x < TILE_SIZE; ++x)
@@ -164,85 +175,119 @@ void PathTracer::_trace_tile(uint tile_x, uint tile_y, uint thread_index)
 			uint frame_x = tile_x + x;
 			uint frame_y = tile_y + y;
 			uint frame_index = frame_y * _camera->sensor_res.x + frame_x;
-			RandomNumberGenerator rng(frame_index);
+			RandomNumberGenerator rng(frame_index); 
 
-			glm::vec3 color(0.0f);
+			uint num_primary_samples = 0;
+			glm::vec3 color(0.0f), albedo(0.0f);
 			for (uint i = 0; i < _samples_per_pixel; ++i)
 			{
+				float brdf_pdf = 1.0f, light_pdf = 0.0f, lambda_pdf = 1.0f;
 				float throughput = 1.0f, radiance = 0.0f;
-				uint lambda = rng.sample_spectrum();
-				Ray ray = _camera->generate_ray({ frame_x, frame_y }, rng);
+				uint lambda = _scene->gen_lambda(rng, lambda_pdf);
+				Ray ray;  Hit hit;
+				ray = _camera->generate_ray({ frame_x, frame_y }, rng);
 				ray.d = glm::normalize(ray.d);
 
-				float nee_weight = 0.0f;
+				//float diffusion_strength = 0.1f;
+				//if (rng.randf() < diffusion_strength)
+				//{
+				//	Interaction interaction;
+				//	interaction.type = VOLUME;
+				//	interaction.albedo = glm::vec3(1.0f);
+				//	interaction.emission = glm::vec3(0.0f);
+				//	interaction.phase = MEI;
+				//	interaction.anisotropy = 0.90f;
+				//
+				//	glm::vec3 pos = ray.o, wo = -ray.d, wi;
+				//	do
+				//		interaction.sample_bsdf(wo, lambda, rng, ray.d, brdf_pdf);
+				//	while (glm::dot(wo, ray.d) > 0.0f); //ignore backscattering
+				//	brdf_pdf *= diffusion_strength;
+				//
+				//#if 1
+				//	Hit light_hit; glm::vec3 lwi;
+				//	_scene->sample_mesh_light(pos, rng, light_hit, lwi, light_pdf);
+				//	float light_weight = light_pdf * light_pdf / (brdf_pdf * brdf_pdf + light_pdf * light_pdf);
+				//	if(light_weight > 0.0f && glm::dot(wo, ray.d) > 0.0f)
+				//	{
+				//		Ray light_ray(pos, ray.t_min, lwi, light_hit.t); uint light_id = light_hit.id;
+				//		__intersect(light_ray, _scene->packed_nodes, _scene->mesh, light_hit); _thread_stats[thread_index].ray_count++;
+				//		if(light_id == light_hit.id)
+				//		{
+				//			radiance += light_weight * throughput / light_pdf * interaction.evaluate_bsdf(wo, lwi, lambda) *
+				//				_scene->gen_interaction(light_ray, light_hit).sample_radiance(lambda) * _scene->volume.compute_attenuation(light_hit.t);
+				//		}
+				//		else light_pdf = 0.0f;
+				//	}
+				//	else light_pdf = 0.0f;
+				//#else
+				//	brdf_pdf = 1.0f;
+				//#endif
+				//}
+				
 				for (uint j = 0; j < _max_bounces; ++j)
 				{
-					Hit hit; hit.t = ray.t_max;
-					_thread_stats[thread_index].ray_count++;
-					if (intersect(ray, packed_nodes, _scene->mesh, hit)) 
+					if (std::isnan(glm::length2(ray.d))) break; //TODO find where nan is coming from
+
+					hit.t = ray.t_max;
+					bool instersected = __intersect(ray, _scene->packed_nodes, _scene->mesh, hit); _thread_stats[thread_index].ray_count++;
+					instersected |= _scene->volume.intersect(ray, hit, rng);
+					if (instersected)
 					{
-						glm::vec3 pos, wi, wo = -ray.d;
-						//if (volume.intersect(ray, hit, rng))
-						//{
-						//	VolumeInteraction interaction; interaction.albedo = glm::vec3(1.0f);
-						//	throughput *= interaction.sample_bsdf(wo, lambda, rng, wi);
-						//
-						//	pos = ray.o + ray.d * hit.t;
-						//}
-						//else
-						{
-							SurfaceInteraction interaction = _scene->gen_interaction(hit);
-							if (nee_weight < 1.0f) radiance += (1.0f - nee_weight) * throughput * interaction.sample_radiance(lambda);
-
-							pos = ray.o + ray.d * hit.t;
-
-							/*
-							//nee_weight = 0.0f;
-							if (nee_weight > 0.0f)
-							{
-								Hit light_hit;
-								float light_prob = _scene->sample_mesh_light(pos, rng, light_hit, wi);
-								Ray light_ray(pos, ray.t_min, wi, light_hit.t); uint light_id = light_hit.id;
-								light_hit.t = light_ray.t_max;
-								intersect(light_ray, packed_nodes, _scene->mesh, light_hit); _thread_stats[thread_index].ray_count++;
-								if (light_id == light_hit.id && !volume.intersect(light_ray, light_hit, rng))
-								{
-									SurfaceInteraction light_interaction = _scene->gen_interaction(light_hit);
-									radiance += throughput * nee_weight * light_prob * interaction.evaluate_bsdf(wo, wi, lambda) * light_interaction.sample_radiance(lambda);
-								}
-							}
-							*/
-
-							throughput *= interaction.sample_bsdf(wo, lambda, rng, wi);
-						}
+						Interaction interaction = _scene->gen_interaction(ray, hit);
 						
+						if(j ==0)
+						{
+							albedo += interaction.albedo + interaction.emission;
+						}
+
+						float brdf_weight = brdf_pdf * brdf_pdf / (brdf_pdf * brdf_pdf + light_pdf * light_pdf);
+						if(brdf_weight > 0.0f) radiance += brdf_weight * throughput * interaction.sample_radiance(lambda);
+
+						glm::vec3 pos = ray.o + ray.d * hit.t, wo = -ray.d, wi;
+						float bsdf_throughput = interaction.sample_bsdf(wo, lambda, rng, wi, brdf_pdf);
+
+					#if 1
+						Hit light_hit; glm::vec3 lwi;
+						_scene->sample_mesh_light(pos, rng, light_hit, lwi, light_pdf);
+						float light_weight = light_pdf * light_pdf / (brdf_pdf * brdf_pdf + light_pdf * light_pdf);
+						if(light_weight > 0.0f)
+						{
+							Ray light_ray(pos, ray.t_min, lwi, light_hit.t); uint light_id = light_hit.id;
+							__intersect(light_ray, _scene->packed_nodes, _scene->mesh, light_hit); _thread_stats[thread_index].ray_count++;
+							if (light_id == light_hit.id)
+							{
+								radiance += light_weight * throughput / light_pdf * interaction.evaluate_bsdf(wo, lwi, lambda) *
+									_scene->gen_interaction(light_ray, light_hit).sample_radiance(lambda) * _scene->volume.compute_attenuation(light_hit.t);
+							}
+							else light_pdf = 0.0f;
+						}
+					#else
+						brdf_pdf = 1.0f;
+					#endif
+								
+						throughput *= bsdf_throughput;
 						ray.o = pos;
 						ray.d = wi;
 
-						if (throughput == 0.0f) break;
+						if (throughput < 0.001f) break;
 					}
 					else
 					{
-						//radiance += throughput * _scene->sample_background(ray.d, lambda);
+						//todo albedo?
+						radiance += throughput * _scene->sample_background(ray.d, lambda);
 						break;
 					}
 				}
 
-				color += Camera::sensor_response(lambda) * radiance;
+				if (!std::isnan(radiance)) //TODO: track down where the nans are propagating from
+					color += Camera::sensor_response(lambda) / lambda_pdf * radiance;
+				//else printf("Nan\n");
 			}
 
-			uint tile_index = y * TILE_SIZE + x;
-			tile_frame_buffer[tile_index] = color * _inv_samples_per_pixel;
-		}
-	}
-
-	for (uint y = 0; y < TILE_SIZE; ++y)
-	{
-		for (uint x = 0; x < TILE_SIZE; ++x)
-		{
-			uint tile_index = y * TILE_SIZE + x;
-			uint frame_index = (tile_y + y) * _camera->sensor_res.x + (tile_x + x);
-			_camera->frame_buffer[frame_index] = tile_frame_buffer[tile_index];
+			glm::vec3 lens_color(0.0f);
+			_camera->clean_data_buffer[frame_index] = color / static_cast<float>(_samples_per_pixel);
+			_camera->albedo_buffer[frame_index] = glm::clamp(albedo / static_cast<float>(_samples_per_pixel), 0.0f, 1.0f);
 		}
 	}
 }

@@ -7,8 +7,6 @@
 #include "bvh.hpp"
 #include "mesh.hpp"
 
-
-
 struct alignas(64) PackedBVHNode
 {
 	__m128   min_x;
@@ -20,7 +18,7 @@ struct alignas(64) PackedBVHNode
 	BVH::NodeData data[4];
 };
 
-inline size_t gen_packed_bvh_4(const BVH& bvh, PackedBVHNode* packed_nodes)
+inline void gen_packed_bvh_4(const BVH& bvh, std::vector<PackedBVHNode>& packed_nodes)
 {
 	size_t num_packed_nodes = 0;
 	struct NodeSet
@@ -29,23 +27,27 @@ inline size_t gen_packed_bvh_4(const BVH& bvh, PackedBVHNode* packed_nodes)
 		uint32_t index;
 	};
 
+	packed_nodes.clear();
+
 	std::vector<NodeSet> stack; stack.reserve(96);
-	stack.emplace_back(bvh.nodes[0].data, num_packed_nodes++);
+	stack.emplace_back(bvh.nodes[0].data, 0);
+	packed_nodes.emplace_back();
 
 	while (!stack.empty())
 	{
 		NodeSet current_set = stack.back();
 		stack.pop_back();
-
-		PackedBVHNode& current_packed_node = packed_nodes[current_set.index];
+		
 		for (uint i = 0; i < 4; ++i)
 		{
-			current_packed_node.min_x.m128_f32[i] = INFINITY;
-			current_packed_node.max_x.m128_f32[i] = -INFINITY;
-			current_packed_node.min_y.m128_f32[i] = INFINITY;
-			current_packed_node.max_y.m128_f32[i] = -INFINITY;
-			current_packed_node.min_z.m128_f32[i] = INFINITY;
-			current_packed_node.max_z.m128_f32[i] = -INFINITY;
+			PackedBVHNode& current_packed_node = packed_nodes[current_set.index];
+
+			current_packed_node.min_x.m128_f32[i] = 0.0f;
+			current_packed_node.max_x.m128_f32[i] = 0.0f;
+			current_packed_node.min_y.m128_f32[i] = 0.0f;
+			current_packed_node.max_y.m128_f32[i] = 0.0f;
+			current_packed_node.min_z.m128_f32[i] = 0.0f;
+			current_packed_node.max_z.m128_f32[i] = 0.0f;
 			current_packed_node.data[i].fst_chld_ind = ~0u;
 			current_packed_node.data[i].lst_chld_ofst = 0u;
 			current_packed_node.data[i].is_leaf = 1;
@@ -53,6 +55,8 @@ inline size_t gen_packed_bvh_4(const BVH& bvh, PackedBVHNode* packed_nodes)
 
 		for (uint i = 0; i <= current_set.data.lst_chld_ofst; ++i)
 		{
+			PackedBVHNode& current_packed_node = packed_nodes[current_set.index];
+
 			uint index = current_set.data.fst_chld_ind + i;
 			BVH::Node node = bvh.nodes[index];
 
@@ -66,17 +70,15 @@ inline size_t gen_packed_bvh_4(const BVH& bvh, PackedBVHNode* packed_nodes)
 
 			if (!node.data.is_leaf)
 			{
-				stack.emplace_back(node.data, num_packed_nodes);
-				current_packed_node.data[i].fst_chld_ind = num_packed_nodes;
-				num_packed_nodes++;
+				stack.emplace_back(node.data, packed_nodes.size());
+				current_packed_node.data[i].fst_chld_ind = packed_nodes.size();
+				packed_nodes.emplace_back();
 			}
 		}
 	}
-
-	return num_packed_nodes;
 }
 
-inline __m128 intersect(const Ray& ray, const glm::vec3& inv_d, const PackedBVHNode& node)
+inline __m128 __intersect(const Ray& ray, const glm::vec3& inv_d, const PackedBVHNode& node)
 {
 	//setup
 	__m128 invd_x = _mm_set1_ps(inv_d.x);
@@ -110,11 +112,12 @@ inline __m128 intersect(const Ray& ray, const glm::vec3& inv_d, const PackedBVHN
 	__m128 t_max = _mm_min_ps(_mm_min_ps(t_max_x, t_max_y), _mm_min_ps(t_max_z, ray_t_max));
 
 	for(uint i = 0; i < 4; ++i)
-		if (t_min.m128_f32[i] > t_max.m128_f32[i]) t_min.m128_f32[i] = ray.t_max;
+		if (t_min.m128_f32[i] > t_max.m128_f32[i] || isnan(t_min.m128_f32[i])) t_min.m128_f32[i] = ray.t_max;
+
 	return t_min;
 }
 
-inline bool intersect(const Ray& ray, const Mesh& mesh, uint index, Hit& hit)
+inline bool __intersect(const Ray& ray, const Mesh& mesh, uint index, Hit& hit)
 {
 	glm::uvec3 inds = mesh.vertex_indices[index];
 	Triangle tri(mesh.vertices[inds[0]], mesh.vertices[inds[1]], mesh.vertices[inds[2]]);
@@ -130,9 +133,10 @@ inline bool intersect(const Ray& ray, const Mesh& mesh, uint index, Hit& hit)
 
 	if (gn_dot_d > 0.0f) bc = -bc;
 	if (bc[0] < 0.0f || bc[1] < 0.0f || bc[2] < 0.0f) return false;
+	
 
 	float t = glm::dot(gn, tri.vrts[0] - ray.o) / gn_dot_d;
-	if (t < ray.t_min || t > hit.t) return false;
+	if (t < ray.t_min || t > hit.t || isnan(t)) return false;
 
 	hit.t = t;
 	hit.bc = glm::vec2(bc) / (bc[0] + bc[1] + bc[2]);
@@ -141,7 +145,7 @@ inline bool intersect(const Ray& ray, const Mesh& mesh, uint index, Hit& hit)
 	return true;
 }
 
-inline bool intersect(const Ray& ray, const PackedBVHNode* packed_nodes, const Mesh& mesh, Hit& hit)
+inline bool __intersect(const Ray& ray, const std::vector<PackedBVHNode>& packed_nodes, const Mesh& mesh, Hit& hit)
 {
 	glm::vec3 inv_d = 1.0f / ray.d;
 
@@ -159,14 +163,14 @@ inline bool intersect(const Ray& ray, const PackedBVHNode* packed_nodes, const M
 	node_stack[0].node_data.is_leaf = 0;
 
 	bool is_hit = false;
-	while (node_stack_size > 0u)
+	while (node_stack_size > 0u && node_stack_size < 96)
 	{
 		NodeStackEntry current_entry = node_stack[--node_stack_size];
 		if (current_entry.hit_t >= hit.t) break;
 		if (!current_entry.node_data.is_leaf)
 		{
 			PackedBVHNode packed_node = packed_nodes[current_entry.node_data.fst_chld_ind];
-			__m128 t = intersect(ray, inv_d, packed_node);
+			__m128 t = __intersect(ray, inv_d, packed_node);
 			for (uint8_t i = 0; i <= current_entry.node_data.lst_chld_ofst; ++i)
 			{
 				if (t.m128_f32[i] < hit.t)
@@ -186,7 +190,7 @@ inline bool intersect(const Ray& ray, const PackedBVHNode* packed_nodes, const M
 		else
 		{
 			for (uint i = 0; i <= current_entry.node_data.lst_chld_ofst; ++i)
-				is_hit |= intersect(ray, mesh, current_entry.node_data.fst_chld_ind + i, hit);
+				is_hit |= __intersect(ray, mesh, current_entry.node_data.fst_chld_ind + i, hit);
 		}
 	}
 

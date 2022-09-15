@@ -31,7 +31,6 @@ public:
 	bool done;
 	std::vector<Tile> tiles;
 	std::vector<bool> tile_update_mask;
-	PackedBVHNode* packed_nodes;
 
 private:
 	uint _samples_per_pixel;
