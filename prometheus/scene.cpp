@@ -1,12 +1,5 @@
 #include "scene.hpp"
 
-static float density_function(const glm::vec3& p)
-{
-	//float d = 0.0f;
-	//if (glm::length(p) < 0.5f) d = 1.0f;
-	return 1.0f;
-}
-
 Scene::Scene(std::string file_path, std::string file_name) : mesh(file_path, file_name)
 {
 	if(mesh.mtl_lib != "") load_mtl((file_path + mesh.mtl_lib).c_str());
@@ -15,13 +8,13 @@ Scene::Scene(std::string file_path, std::string file_name) : mesh(file_path, fil
 
 	volume_materials.resize(16);
 
-	volume.max_density = 0.1f;
+	volume.density_multipier = 0.2f;
 	volume.id = 0x0ffffff0 + 0;
 
 	volume_materials[0].albedo = glm::vec3(0.9f);
 	volume_materials[0].emission = glm::vec3(0.0f);
 	volume_materials[0].phase = MEI;
-	volume_materials[0].anisotropy = 0.9f;
+	volume_materials[0].anisotropy = 0.90f;
 }
 
 static inline void consume_line(char* data, size_t& index)
@@ -168,7 +161,7 @@ bool Scene::load_mtl(const char* file_path)
 			if(texture_index_map.find(str) == texture_index_map.end())
 			{
 				texture_index_map[str] = textures.size();
-				textures.push_back(Texture(v));
+				textures.emplace_back(v);
 			}
 			surface_materials.back().roughness_index = texture_index_map[str];
 			break;
@@ -181,7 +174,7 @@ bool Scene::load_mtl(const char* file_path)
 			if(texture_index_map.find(str) == texture_index_map.end())
 			{
 				texture_index_map[str] = textures.size();
-				textures.push_back(Texture(v));
+				textures.emplace_back(v);
 			}
 			surface_materials.back().albedo_index = texture_index_map[str];
 			break;
@@ -197,7 +190,7 @@ bool Scene::load_mtl(const char* file_path)
 			if(texture_index_map.find(str) == texture_index_map.end())
 			{
 				texture_index_map[str] = textures.size();
-				textures.push_back(Texture(v));
+				textures.emplace_back(v);
 				texture_multiplyers.resize(textures.size(), 1.0f);
 				texture_multiplyers.back() = intensity;
 			}
@@ -220,7 +213,7 @@ bool Scene::load_mtl(const char* file_path)
 				if (texture_index_map.find(str) == texture_index_map.end())
 				{
 					texture_index_map[str] = textures.size();
-					textures.push_back(Texture(str, true));
+					textures.emplace_back(str, true);
 				}
 
 				surface_materials.back().albedo_index = texture_index_map[str];
@@ -231,18 +224,24 @@ bool Scene::load_mtl(const char* file_path)
 				if (texture_index_map.find(str) == texture_index_map.end())
 				{
 					texture_index_map[str] = textures.size();
-					textures.push_back(Texture(str, false));
+					textures.emplace_back(str, false);
 				}
 
 				surface_materials.back().roughness_index = texture_index_map[str];
 			}
 			else if (data[index - 2] == 'p') //map_Bump
 			{
+				if(data[index] == '-')
+				{
+					index+=4;
+					while(data[index++] != ' ');
+				}
+
 				std::string str = read_str(data, index);
 				if (texture_index_map.find(str) == texture_index_map.end())
 				{
 					texture_index_map[str] = textures.size();
-					textures.push_back(Texture(str, false));
+					textures.emplace_back(str, false);
 				}
 			
 				surface_materials.back().normal_index = texture_index_map[str];
@@ -256,7 +255,7 @@ bool Scene::load_mtl(const char* file_path)
 			if(texture_index_map.find(str) == texture_index_map.end())
 			{
 				texture_index_map[str] = textures.size();
-				textures.push_back(Texture(str));
+				textures.emplace_back(str);
 			}
 			surface_materials.back().metalness_index = texture_index_map[str];
 			break;
@@ -361,24 +360,23 @@ void Scene::sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng, 
 	}
 
 	hit.id = mesh_light_indices[start];
-	hit.bc = rng.randv2();
-	hit.bc.x = fast_sqrtf(hit.bc.x);
-	hit.bc.y *= hit.bc.x;
+	float r = fast_sqrtf(rng.randf());
+	hit.bc = glm::vec2(1.0f - r, rng.randf() * r);
 
 	glm::uvec3 vi = mesh.vertex_indices[hit.id];
 	Triangle tri(mesh.vertices[vi[0]], mesh.vertices[vi[1]], mesh.vertices[vi[2]]);
 
-	glm::uvec3 ni = mesh.normal_indices[hit.id];
-	glm::vec3 n = glm::normalize(mesh.normals[ni[0]] * hit.bc[0] + mesh.normals[ni[1]] * hit.bc[1] + mesh.normals[ni[2]] * (1.0f - hit.bc[0] - hit.bc[1]));
+	//glm::uvec3 ni = mesh.normal_indices[hit.id];
+	//glm::vec3 n = glm::normalize(mesh.normals[ni[0]] * hit.bc[0] + mesh.normals[ni[1]] * hit.bc[1] + mesh.normals[ni[2]] * (1.0f - hit.bc[0] - hit.bc[1]));
 	
 	glm::vec3 spos = tri.vrts[0] * hit.bc[0] + tri.vrts[1] * hit.bc[1] + tri.vrts[2] * (1.0f - hit.bc[0] - hit.bc[1]);
 	glm::vec3 dir = spos - pos;
 	hit.t = glm::length(dir);
 	wi = glm::normalize(dir);
 
-	glm::vec3 gn = glm::cross(tri.vrts[1] - tri.vrts[0], tri.vrts[2] - tri.vrts[0]);
+	glm::vec3 gn = glm::normalize(glm::cross(tri.vrts[1] - tri.vrts[0], tri.vrts[2] - tri.vrts[0]));
 	hit.ff = glm::dot(gn, wi) <= 0.0f;
-	if(!hit.ff) n *= -1.0f;
+	if(!hit.ff) gn *= -1.0f;
 
 	uint mi = mesh.material_indices[hit.id];
 	SurfaceMaterial material = surface_materials[mi];
@@ -387,7 +385,7 @@ void Scene::sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng, 
 
 	float intens = texture_multiplyers[material.emission_index];
 	//pdf = glm::length2(dir) / glm::dot(n, -wi) * 1.0f / tri.area() * tri.area() * intens / mesh_light_cdf_total;
-	pdf = glm::length2(dir) / (glm::dot(n, -wi) * mesh_light_cdf_total) * intens;
+	pdf = (hit.t * hit.t) / (glm::dot(gn, -wi) * mesh_light_cdf_total) * intens;
 }
 
 float Scene::sample_background(glm::vec3 wi, uint lambda) 

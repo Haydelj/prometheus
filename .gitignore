@@ -74,7 +74,7 @@ StyleCopReport.xml
 *_h.h
 *.ilk
 *.meta
-*.obj
+#*.obj
 *.iobj
 *.pch
 *.pdb
@@ -394,5 +394,5 @@ FodyWeavers.xsd
 *.msm
 *.msp
 
-*.mtl
+#*.mtl
 /prometheus/output

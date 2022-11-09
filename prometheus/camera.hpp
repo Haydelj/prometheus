@@ -15,10 +15,10 @@ public:
 
 	std::vector<glm::vec3> lens_data_buffer;
 
-
+	float _iso;
 
 private:
-	float _focal_depth, _inv_focal_depth, _focal_length, _aperture_stops, _iso, _squeeze;
+	float _focal_depth, _inv_focal_depth, _focal_length, _aperture_stops, _squeeze;
 	glm::vec2 _effective_aperture_size, _focal_plane_size;
 	glm::vec3 _position, _x, _y, _z;
 	bool _clamped_sensor_response;

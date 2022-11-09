@@ -27,6 +27,7 @@ public:
 		uint64_t counters[8];
 	};
 
+	uint frames_accumulated{0};
 	bool ray_cast{true};
 	bool done;
 	std::vector<Tile> tiles;
@@ -34,7 +35,6 @@ public:
 
 private:
 	uint _samples_per_pixel;
-	float _inv_samples_per_pixel;
 	uint _max_bounces;
 
 	std::vector<std::thread*> _threads;
@@ -53,7 +53,7 @@ public:
 	~PathTracer();
 	void render();
 	void generate_tiles();
-	void set_samples_per_pixel(uint samples) { _samples_per_pixel = samples; _inv_samples_per_pixel = 1.0f / samples; }
+	void set_samples_per_pixel(uint samples) { _samples_per_pixel = samples; }
 	void set_max_bounces(uint bounces) { _max_bounces = bounces; }
 	ThreadStats get_stats()
 	{

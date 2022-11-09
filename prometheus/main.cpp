@@ -20,7 +20,7 @@ const uint preview_height = static_cast<uint>((preview_width * aspect_height / a
 
 const float squeeze = 1.0f;
 
-Scene scene("./res/", "spacesuite.obj");
+Scene scene("./res/", "spacesuite-alt.obj");
 Camera camera({preview_width, preview_height}, {aspect_width <= aspect_height ? sensor_size :  sensor_size * aspect_width / aspect_height,  aspect_height <= aspect_width ? sensor_size : sensor_size * aspect_height / aspect_width }, 50.0f, 1.4f, squeeze);
 PathTracer path_tracer(&scene, &camera);
 
@@ -41,6 +41,8 @@ bool focus = false;
 glm::vec2 prev_mouse_pos = glm::vec2(preview_width / 2, preview_height / 2);
 glm::vec2 curr_mouse_pos = glm::vec2(preview_width / 2, preview_height / 2);
 bool key_states[256];
+
+bool full_res{false};
 
 uint photo_count = 0;
 uint render_state = 0;
@@ -98,6 +100,7 @@ static void change_res(glm::uvec2 res)
 
 void key_down(unsigned char key, int x, int y)
 {
+	path_tracer.frames_accumulated = 0;
 	if (key == 27)
 	{
 		if (render_state == 0)
@@ -119,11 +122,16 @@ void key_down(unsigned char key, int x, int y)
 		//focus = false;
 		//glutSetCursor(GLUT_CURSOR_INHERIT);
 		if(render_state == 0) render_state = 1;
-		if(render_state == 5) render_state = 6;
+		if(render_state == 4) render_state = 5;
+		if(render_state == 6) render_state = 7;
 	}
 	if(key == 'p')
 	{
 		path_tracer.ray_cast = !path_tracer.ray_cast;
+	}
+	if(key == 'f')
+	{
+		full_res = !full_res;
 	}
 	key_states[key] = true;
 }
@@ -137,6 +145,7 @@ void mouse_input(int button, int state, int x, int y)
 {
 	if(button == GLUT_LEFT_BUTTON && state == 0)
 	{
+		path_tracer.frames_accumulated = 0;
 		if(glutGetModifiers() & GLUT_ACTIVE_SHIFT)
 		{
 			focus = !focus;
@@ -167,6 +176,7 @@ void cursor_movment(int x, int y)
 {
 	if(focus)
 	{
+		path_tracer.frames_accumulated = 0;
 		glutWarpPointer(preview_width / 2, preview_height / 2);
 	}
 }
@@ -175,6 +185,7 @@ void cursor_movment_passive(int x, int y)
 {
 	if(focus)
 	{
+		path_tracer.frames_accumulated = 0;
 		glm::vec2 curr_mouse_pos = glm::vec2(x, y);
 		camera_rotation_delta = (curr_mouse_pos.x - prev_mouse_pos.x) / 32.0f / camera_focal_length;
 		camera_inclination_delta = (curr_mouse_pos.y - prev_mouse_pos.y) / 32.0f / camera_focal_length;
@@ -183,6 +194,7 @@ void cursor_movment_passive(int x, int y)
 
 void mouse_wheel(int button, int dir, int x, int y)
 {
+	path_tracer.frames_accumulated = 0;
 	if(key_states['z'])
 	{
 		if(camera_focal_length < 50.0f) camera_focal_length += dir;
@@ -253,6 +265,7 @@ void draw()
 		frame_start = std::chrono::high_resolution_clock::now();
 		path_tracer.render();
 		while(!path_tracer.done) _mm_pause(); //block
+		path_tracer.frames_accumulated++;
 
 		auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::high_resolution_clock::now() - frame_start);
 		float seconds = static_cast<float>(time.count()) / 1000.0f;
@@ -260,7 +273,7 @@ void draw()
 		float rays_per_second = static_cast<float>(rays) / seconds;
 		
 		char buffer[2048];
-		sprintf_s(buffer,"%0.0fmm | f%0.2f | %dspp | %0.2ffps", camera_focal_length, powf(2.0f, camera_aperature_index * 0.5f), final_samples_per_pixel, 1.0f / seconds/*, rays_per_second / 1'000'000.0f*/);
+		sprintf_s(buffer,"%0.0fmm | f%0.2f | %dspp | %0.1fMp | %0.2ffps", camera_focal_length, powf(2.0f, camera_aperature_index * 0.5f), final_samples_per_pixel, static_cast<float>(full_res ? final_size : preview_size) / 1024 / 1024,  1.0f / seconds/*, rays_per_second / 1'000'000.0f*/);
 		glutSetWindowTitle(buffer);
 		printf("\r%s", buffer);
 
@@ -268,6 +281,7 @@ void draw()
 	}
 	else if(render_state == 1)
 	{
+		path_tracer.frames_accumulated = 0;
 		glutSetWindowTitle("Rendering Preview");
 		printf("\n");
 		//printf("\r                                                                                                               \r");
@@ -277,7 +291,8 @@ void draw()
 		path_tracer.ray_cast = false;
 		path_tracer.set_max_bounces(max_path_depth);
 		path_tracer.set_samples_per_pixel(preview_samples_per_pixel);
-		change_res({final_width, final_height});
+		if(full_res) change_res({final_width, final_height});
+		else         change_res({preview_width, preview_height});
 
 		auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::high_resolution_clock::now() - frame_start);
 		float seconds = static_cast<float>(time.count()) / 1000.0f;
@@ -365,19 +380,24 @@ void draw()
 	}
 	else if(render_state == 4)
 	{
+		camera.set_iso(camera_iso);
+		display_camera_sensor_data();
+	}
+	else if(render_state == 5)
+	{
 		glutSetWindowTitle("Denoising Image");
 		camera.denoise();
 		display_camera_sensor_data();
 		glutSetWindowTitle("Finished!");
 
-		render_state = 5;
+		render_state = 6;
 	}
-	else if (render_state == 5)
+	else if (render_state == 6)
 	{
 		camera.set_iso(camera_iso);
 		display_camera_sensor_data();
 	}
-	else if (render_state == 6)
+	else if (render_state == 7)
 	{
 		glutSetWindowTitle("Saving Image");
 		//save to file
@@ -387,7 +407,7 @@ void draw()
 		printf("Saved: %s \n\n", file_name.c_str());
 
 		path_tracer.ray_cast = true;
-		path_tracer.set_max_bounces(1);
+		path_tracer.set_max_bounces(4);
 		path_tracer.set_samples_per_pixel(1);
 
 		change_res({ preview_width, preview_height });
@@ -401,7 +421,7 @@ void initalize_renderer()
 	glGenTextures(1, &gl_render_texture_id);
 	glBindTexture(GL_TEXTURE_2D, gl_render_texture_id);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, preview_width, preview_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, frame_buffer);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
 	glGenerateMipmap(GL_TEXTURE_2D);

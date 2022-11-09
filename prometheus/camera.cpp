@@ -62,18 +62,18 @@ Ray Camera::generate_ray(const glm::uvec2& pixel_pos, RandomNumberGenerator& rng
 
 void Camera::denoise()
 {
-	//oidnSetFilter1b(_albedo_filter, "hdr", false); // image is HDR
-	//oidnSetSharedFilterImage(_albedo_filter, "color", albedo_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0);
-	//oidnSetSharedFilterImage(_albedo_filter, "output", albedo_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0);
-	//oidnCommitFilter(_albedo_filter);
-	//oidnExecuteFilter(_albedo_filter);
+	oidnSetFilter1b(_albedo_filter, "hdr", false); // image is HDR
+	oidnSetSharedFilterImage(_albedo_filter, "color", albedo_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0);
+	oidnSetSharedFilterImage(_albedo_filter, "output", albedo_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0);
+	oidnCommitFilter(_albedo_filter);
+	oidnExecuteFilter(_albedo_filter);
 
 	//for (uint i = 0; i < albedo_buffer.size(); ++i) albedo_buffer[i] = glm::clamp(albedo_buffer[i], 0.0f, 1.0f);
 
 	oidnSetFilter1b(_filter, "hdr", true); // image is HDR
 	oidnSetFilter1b(_filter, "cleanAux", true);
 	oidnSetSharedFilterImage(_filter, "color", clean_data_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0);
-	//oidnSetSharedFilterImage(_filter, "albedo", albedo_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0); // optional
+	oidnSetSharedFilterImage(_filter, "albedo", albedo_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0); // optional
 	//oidnSetSharedFilterImage(_filter, "normal", normals, OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0); // optional
 	oidnSetSharedFilterImage(_filter, "output", clean_data_buffer.data(), OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0);
 	oidnCommitFilter(_filter);

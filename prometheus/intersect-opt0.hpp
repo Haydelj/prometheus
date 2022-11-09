@@ -163,7 +163,7 @@ inline bool __intersect(const Ray& ray, const std::vector<PackedBVHNode>& packed
 	node_stack[0].node_data.is_leaf = 0;
 
 	bool is_hit = false;
-	while (node_stack_size > 0u && node_stack_size < 96)
+	while (node_stack_size > 0u)
 	{
 		NodeStackEntry current_entry = node_stack[--node_stack_size];
 		if (current_entry.hit_t >= hit.t) break;
@@ -189,7 +189,7 @@ inline bool __intersect(const Ray& ray, const std::vector<PackedBVHNode>& packed
 		}
 		else
 		{
-			for (uint i = 0; i <= current_entry.node_data.lst_chld_ofst; ++i)
+			for(uint i = 0; i <= current_entry.node_data.lst_chld_ofst; ++i)
 				is_hit |= __intersect(ray, mesh, current_entry.node_data.fst_chld_ind + i, hit);
 		}
 	}
