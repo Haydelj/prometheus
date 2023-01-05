@@ -6,12 +6,11 @@
 
 enum InteractionModels
 {
-	SURFACE,
-	VOLUME,
-};
+	EMISIVE,
 
-enum PhaseFunctions
-{
+	LAMBERTIAN,
+	GGX,
+
 	RAYLEIGH,
 	MEI,
 };
@@ -20,16 +19,14 @@ struct Interaction
 {
 	uint type;
 	glm::vec3 albedo;
-	glm::vec3 emission;
-	//glm::mat3 tbn; //TODO generate basis at iteraction time
 
 	union
 	{
 		struct
 		{
+			glm::vec3 n;
 			float roughness;
 			float metalness;
-			glm::vec3 n;
 		};
 		struct
 		{
@@ -38,13 +35,12 @@ struct Interaction
 			//mist:     [0.80 - 0.85]
 			//fog:      [0.85 - 0.90]
 			//rain:     [0.90 - 1.00]
-			uint phase;
 			float anisotropy;
 		};
 	};
 
 
 	float sample_radiance(uint lambda) const;
-	float sample_bsdf(const glm::vec3& wo, uint lambda, RandomNumberGenerator& rng, glm::vec3& wi, float& pdf) const;
+	float sample_bsdf(const glm::vec3& wo, uint lambda, RandomNumberGenerator& rng, glm::vec3& wi, float& pdf);
 	float evaluate_bsdf(const glm::vec3& wo, const glm::vec3& wi, uint lambda) const;
 };

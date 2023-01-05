@@ -47,19 +47,15 @@ private:
 
 	struct _BuildEvent
 	{
-		BuildObject* build_objects{nullptr};
-		uint num_build_objects{0};
-		uint absolute_offset{0};
-		bool is_leaf{false};
+		uint start{0};
+		uint end{0};
+		uint node_index{~0u};
 
-		uint split_build_objects(AABB aabb);
+		uint split_build_objects(AABB aabb, BuildObject* build_objects);
 	};
 
 public:
 	BVH(std::vector<BuildObject>& objects);
 
-private:
-	float _build(_BuildEvent& build_event, uint node_index);
-	float _build_leaf(_BuildEvent& build_event, uint node_index);
 };
 

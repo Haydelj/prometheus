@@ -6,8 +6,8 @@ uint final_samples_per_pixel = 64;
 uint preview_samples_per_pixel = 1;
 uint max_path_depth = 16;
 
-const uint aspect_width = 2;
-const uint aspect_height = 3;
+const uint aspect_width = 3;
+const uint aspect_height = 2;
 const float sensor_size = 24.0f;
 
 const uint final_size = 24 * 1024 * 1024;
@@ -20,7 +20,7 @@ const uint preview_height = static_cast<uint>((preview_width * aspect_height / a
 
 const float squeeze = 1.0f;
 
-Scene scene("./res/", "spacesuite-alt.obj");
+Scene scene("./res/", "s-91x-pegasus.obj", "./res/ev_map.hdr");
 Camera camera({preview_width, preview_height}, {aspect_width <= aspect_height ? sensor_size :  sensor_size * aspect_width / aspect_height,  aspect_height <= aspect_width ? sensor_size : sensor_size * aspect_height / aspect_width }, 50.0f, 1.4f, squeeze);
 PathTracer path_tracer(&scene, &camera);
 
@@ -51,7 +51,7 @@ uint8_t frame_buffer[2 * final_size * 4];
 
 std::chrono::steady_clock::time_point frame_start;
 std::chrono::steady_clock::time_point last_mip_update;
-
+float time_estimate;
 
 std::vector<PathTracer::Tile> updated_tiles;
 uint tiles_rendered = 0;
@@ -61,6 +61,7 @@ using namespace std::chrono_literals;
 GLint gl_shader_program;
 GLuint gl_render_texture_id;
 
+std::thread* render_thread;
 
 static void run_copy_shader()
 {
@@ -91,9 +92,7 @@ static void change_res(glm::uvec2 res)
 {
 	camera.set_sensor_res({ res.x, res.y });
 	path_tracer.generate_tiles();
-	path_tracer.render();
-
-	while (!path_tracer.done) std::this_thread::yield(); //block
+	path_tracer.render(); //block
 
 	display_camera_sensor_data(true);
 }
@@ -263,13 +262,12 @@ void draw()
 
 		//render
 		frame_start = std::chrono::high_resolution_clock::now();
-		path_tracer.render();
-		while(!path_tracer.done) _mm_pause(); //block
+		path_tracer.render(); //block
 		path_tracer.frames_accumulated++;
 
 		auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::high_resolution_clock::now() - frame_start);
 		float seconds = static_cast<float>(time.count()) / 1000.0f;
-		uint64_t rays = path_tracer.get_stats().ray_count;
+		uint64_t rays = path_tracer.ray_count;
 		float rays_per_second = static_cast<float>(rays) / seconds;
 		
 		char buffer[2048];
@@ -296,9 +294,10 @@ void draw()
 
 		auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::high_resolution_clock::now() - frame_start);
 		float seconds = static_cast<float>(time.count()) / 1000.0f;
-		uint64_t rays = path_tracer.get_stats().ray_count;
+		uint64_t rays = path_tracer.ray_count;
 		float rays_per_second = static_cast<float>(rays) / seconds;
-		printf("MR/s: %.2f | Time Est: %.2fs\n", rays_per_second / 1'000'000.0f, seconds * final_samples_per_pixel / preview_samples_per_pixel);
+		time_estimate = seconds * final_samples_per_pixel / preview_samples_per_pixel;
+		printf("MR/s: %.2f | Time Est: %.2fs\n", rays_per_second / 1'000'000.0f, time_estimate);
 
 		render_state = 2;
 	}
@@ -314,18 +313,24 @@ void draw()
 
 		path_tracer.set_samples_per_pixel(final_samples_per_pixel);
 		frame_start = std::chrono::high_resolution_clock::now();
-		path_tracer.render();
+
+		path_tracer.done = false;
+		render_thread = new std::thread(&PathTracer::render, &path_tracer);
 
 		render_state = 3;
 	}
 	else if (render_state == 3)
 	{
 		std::this_thread::sleep_for(32ms);
+
 		if(path_tracer.done)
 		{
+			render_thread->join();
+			delete render_thread;
+
 			auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::high_resolution_clock::now() - frame_start);
 			float seconds = static_cast<float>(time.count()) / 1000.0f;
-			uint64_t rays = path_tracer.get_stats().ray_count;
+			uint64_t rays = path_tracer.ray_count;
 			float rays_per_second = static_cast<float>(rays) / seconds;
 			printf("MR/s: %.2f | Time: %.2fs\n", rays_per_second / 1'000'000.0f, seconds);
 
@@ -362,6 +367,10 @@ void draw()
 		tiles_rendered += updated_tiles.size();
 		updated_tiles.clear();
 
+
+		//auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::high_resolution_clock::now() - frame_start);
+		//float seconds = static_cast<float>(time.count()) / 1000.0f;
+		//float progress_f = std::min(seconds / time_estimate * 100.0f, 100.0f);
 		float progress_f = static_cast<float>(tiles_rendered) / path_tracer.tiles.size() * 100.0f;
 		uint progress_i = static_cast<uint>(progress_f + 0.5f) / 5;
 

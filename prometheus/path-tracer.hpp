@@ -18,32 +18,17 @@ public:
 		bool operator<(const Tile& other) const { return morton < other.morton; }
 	};
 
-	union alignas(64) ThreadStats
-	{
-		struct
-		{
-			uint64_t ray_count;
-		};
-		uint64_t counters[8];
-	};
+	std::atomic_uint64_t ray_count{0};
+	bool done{false};
 
 	uint frames_accumulated{0};
-	bool ray_cast{true};
-	bool done;
+	bool ray_cast{false};
 	std::vector<Tile> tiles;
 	std::vector<bool> tile_update_mask;
 
 private:
 	uint _samples_per_pixel;
 	uint _max_bounces;
-
-	std::vector<std::thread*> _threads;
-	std::vector<ThreadStats> _thread_stats;
-	std::barrier<std::_No_completion_function> _barrier;
-
-	std::atomic_uint _current_tile;
-	bool _render;
-	bool _continuing;
 
 	Scene* _scene;
 	Camera* _camera;
@@ -55,21 +40,11 @@ public:
 	void generate_tiles();
 	void set_samples_per_pixel(uint samples) { _samples_per_pixel = samples; }
 	void set_max_bounces(uint bounces) { _max_bounces = bounces; }
-	ThreadStats get_stats()
-	{
-		ThreadStats stats;
-		for (uint j = 0; j < 8; ++j)
-			stats.counters[j] = 0;
-
-		for (uint i = 0; i < _threads.size(); ++i)
-			for (uint j = 0; j < 8; ++j)
-				stats.counters[j] += _thread_stats[i].counters[j];
-
-		return stats;
-	}
 
 private:
-	void _trace_tile(uint tile_x, uint tile_y, uint thread_index);
-	void _cast_tile(uint tile_x, uint tile_y, uint thread_index);
-	void _thread_work(uint thread_index);
+	void _trace();
+	void _cast();
+
+	void _trace_tile(uint tile_x, uint tile_y);
+	void _cast_tile(uint tile_x, uint tile_y);
 };

@@ -104,11 +104,6 @@ inline static glm::vec3 ggx_sample_hemisphere(const glm::vec3& wo, float a, Rand
 	return glm::normalize(glm::vec3(n.x * a, n.y * a, std::max(0.0f, n.z)));;
 }
 
-float Interaction::sample_radiance(uint lambda) const
-{
-	return glm::dot(bias_rgb[lambda], emission) * d65[lambda];
-}
-
 float evaluate_rayleigh_phase(float cos_theta)
 {
 	return 0.25f / PI_F * 0.75f * (1.0f + cos_theta * cos_theta);
@@ -156,12 +151,27 @@ glm::vec3 sample_henyey_greenstein_phase(float g, RandomNumberGenerator& rng)
 	return glm::vec3(sin_theta * cosf(phi), sin_theta * sinf(phi), cos_theta);
 }
 
-float Interaction::sample_bsdf(const glm::vec3& wo, uint lambda, RandomNumberGenerator& rng, glm::vec3& wi, float& pdf) const
+float Interaction::sample_bsdf(const glm::vec3& wo, uint lambda, RandomNumberGenerator& rng, glm::vec3& wi, float& pdf)
 {
-	glm::vec3 bias = bias_rgb[lambda];
 	switch (type)
 	{
-	case SURFACE:
+
+	case EMISIVE:
+	{
+		pdf = 0.0f;
+		return 0.0f;
+	}
+
+	case LAMBERTIAN:
+	{
+		glm::mat3 tbn = gen_arbitrary_basis(n);
+
+		wi = tbn * rng.cos_sample_hemisphere();
+		pdf = glm::dot(wi, n) * (0.5f / PI_F);
+		return glm::dot(albedo, bias_rgb[lambda]);
+	}
+
+	case GGX:
 	{
 		glm::mat3 tbn = gen_arbitrary_basis(n);
 		glm::mat3 itbn = glm::transpose(tbn);
@@ -170,8 +180,8 @@ float Interaction::sample_bsdf(const glm::vec3& wo, uint lambda, RandomNumberGen
 		float a2 = a * a;
 		glm::vec3 wm = tbn * ggx_sample_hemisphere(itbn * wo, a, rng);
 		wi = glm::reflect(-wo, wm);
-		
-		if (glm::dot(n, wi) <= 0.0f)
+
+		if(glm::dot(n, wi) <= 0.0f)
 		{
 			pdf = 0.0f;
 			return 0.0f;
@@ -179,82 +189,85 @@ float Interaction::sample_bsdf(const glm::vec3& wo, uint lambda, RandomNumberGen
 
 		float r0 = glm::mix(0.04f, 0.8f, metalness);
 		float f = f_schlick_r0(glm::dot(wi, wm), r0);
-		if (rng.randf() < f)
-		{
-			float g1 = g_smith_ggx_masking(n, wi, wo, a2);
-			float g2 = g_smith_ggx_masking_shadowing(n, wi, wo, a2);
-			pdf = f * g1 * glm::dot(wo, wm) * d_ggx(n, wm, a2) / glm::dot(wo, n);
 
-			glm::vec3 sc = glm::mix(glm::vec3(1.0f), albedo, metalness);
-			return glm::dot(sc, bias) * g1 / g2;
-		}
-		else
-		{
-			wi = tbn * rng.cos_sample_hemisphere();
-			pdf = (1.0f - f) * glm::dot(wi, n) * (0.5f / PI_F);
-			
-			glm::vec3 dc = glm::mix(albedo, glm::vec3(0.0f), metalness);
-			return glm::dot(dc, bias);
-		}
+		float g1 = g_smith_ggx_masking(n, wi, wo, a2);
+		float g2 = g_smith_ggx_masking_shadowing(n, wi, wo, a2);
+
+		pdf = g1 * glm::dot(wo, wm) * d_ggx(n, wm, a2) / glm::dot(wo, n);
+		return f * glm::dot(albedo, bias_rgb[lambda]) * g1 / g2;
 	}
 
-	case VOLUME:
+	case RAYLEIGH:
 	{
-		if (phase == RAYLEIGH)
-		{
-			wi = gen_arbitrary_basis(-wo) * sample_rayleigh_phase(rng);
-			pdf = evaluate_rayleigh_phase(glm::dot(-wo, wi));
-		}
-		else if (phase == MEI)
-		{
-			wi = gen_arbitrary_basis(-wo) * sample_henyey_greenstein_phase(anisotropy, rng);
-			pdf = evaluate_henyey_greenstein_phase(anisotropy, glm::dot(-wo, wi));
-		}
-		return glm::dot(albedo, bias);
+		wi = gen_arbitrary_basis(-wo) * sample_rayleigh_phase(rng);
+		pdf = evaluate_rayleigh_phase(glm::dot(-wo, wi));
+		return glm::dot(albedo, bias_rgb[lambda]);
 	}
+
+	case MEI:
+	{
+		wi = gen_arbitrary_basis(-wo) * sample_henyey_greenstein_phase(anisotropy, rng);
+		pdf = evaluate_henyey_greenstein_phase(anisotropy, glm::dot(-wo, wi));
+		return glm::dot(albedo, bias_rgb[lambda]);
+	}
+	
 	}
 }
 
 float Interaction::evaluate_bsdf(const glm::vec3& wo, const glm::vec3& wi, uint lambda) const
 {
-	glm::vec3 bias = bias_rgb[lambda];
 	switch (type)
 	{
-	case SURFACE:
-	{
-		if (glm::dot(wi, n) <= 0.0f) return 0.0f;
 
-		glm::vec3 wmr = glm::normalize(wo + wi);
+	case EMISIVE:
+	{
+		return 0.0f;
+	}
+
+	case LAMBERTIAN:
+	{
+		if(glm::dot(wi, n) <= 0.0f) return 0.0f;
+
+		float throughput = glm::dot(wi, n) * (0.5f / PI_F);
+		return throughput * glm::dot(albedo, bias_rgb[lambda]);
+	}
+
+	case GGX:
+	{
+		if(glm::dot(wi, n) <= 0.0f) return 0.0f;
+
+		glm::vec3 wm = glm::normalize(wo + wi);
+
 		float r0 = glm::mix(0.04f, 0.8f, metalness);
-		float f = f_schlick_r0(glm::dot(wi, wmr), r0);
+		float f = f_schlick_r0(glm::dot(wi, wm), r0);
 
 		float a = roughness * roughness;
 		float a2 = a * a;
-		float r = f * d_ggx(n, wmr, a2) * g_smith_ggx_masking_shadowing(n, wi, wo, a2) / (4.0f * glm::dot(wi, n) * glm::dot(wo, n));
-		
-		//float iori = 0.0f;
-		//float iort = 0.0f;
-		//glm::vec3 wmt = -glm::normalize(wo + wi);
-		//float d = (iori * glm::dot(wi, wmt) * iort * glm::dot(wo, wmt));
-		//float t = (glm::dot(wi, wmt) * glm::dot(wo, wmt)) / (glm::dot(wi, n) * glm::dot(wo, n)) *
-		//	(iort * iort * (1.0f - f_schlick_ior(glm::dot(wi, wmt), iort, iori)) * g_smith_ggx_masking_shadowing(n, wi, wo, a2) * d_ggx(n, wmt, a2)) / (d * d);
 
-		float d = (1.0f - f) * glm::dot(wi, n) * (0.5f / PI_F);
-
-		glm::vec3 rc = glm::mix(glm::vec3(1.0f), albedo, metalness);
-		glm::vec3 dc = glm::mix(albedo, glm::vec3(0.0f), metalness);
-		return glm::dot(rc, bias) * r + glm::dot(dc, bias) * d;
+		float throughput = f * d_ggx(n, wm, a2) * g_smith_ggx_masking_shadowing(n, wi, wo, a2) / (4.0f * glm::dot(wi, n) * glm::dot(wo, n));
+		return throughput * glm::dot(albedo, bias_rgb[lambda]);
 	}
 
-	case VOLUME:
+	case RAYLEIGH:
 	{
 		float cos_theta = glm::dot(-wo, wi);
-
-		float throughput = 0.0f;
-		if (phase == RAYLEIGH) throughput = evaluate_rayleigh_phase(cos_theta);
-		else if (phase == MEI) throughput = evaluate_henyey_greenstein_phase(anisotropy, cos_theta);
-
-		return glm::dot(albedo, bias) * throughput;
+		float throughput = evaluate_rayleigh_phase(cos_theta);
+		return throughput * glm::dot(albedo, bias_rgb[lambda]);
 	}
+
+	case MEI:
+	{
+		float cos_theta = glm::dot(-wo, wi);
+		float throughput = evaluate_henyey_greenstein_phase(anisotropy, cos_theta);
+		return throughput * glm::dot(albedo, bias_rgb[lambda]) * throughput;
 	}
+
+	}
+}
+
+float Interaction::sample_radiance(uint lambda) const
+{
+	if(type == EMISIVE)
+		return glm::dot(bias_rgb[lambda], albedo) * d65[lambda];
+	return 0.0f;
 }

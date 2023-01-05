@@ -108,7 +108,7 @@ public:
 
 class HDRImageTexture
 {
-private:
+public:
 	struct Pixel
 	{
 		float r;
@@ -117,18 +117,18 @@ private:
 	};
 
 	Pixel* pixels;
-	int _width;
-	int _height;
+	int width;
+	int height;
 
 	inline glm::vec3 read(const glm::ivec2& iuv) const
 	{
-		int i = iuv.y * _width + iuv.x;
+		int i = iuv.y * width + iuv.x;
 		return glm::vec3(pixels[i].r, pixels[i].g, pixels[i].b);// *(1.0f / 255.0f);
 	}
 
 	inline glm::ivec2 get_nearest(const glm::vec2& uv) const
 	{
-		glm::ivec2 mv = glm::ivec2(_width, _height);
+		glm::ivec2 mv = glm::ivec2(width, height);
 		glm::ivec2 iuv = glm::ivec2(uv) + mv;
 		iuv.x = iuv.x % mv.x; iuv.y = iuv.y % mv.y;
 		return  iuv;
@@ -139,14 +139,12 @@ private:
 		return read(get_nearest(uv));
 	}
 
-
-public:
 	HDRImageTexture(std::string filename)
 	{
 		std::cout << "Loading: " << filename << "\r";
 		int comp;
 		stbi_set_flip_vertically_on_load(true);
-		pixels = (Pixel*)stbi_loadf(filename.c_str(), &_width, &_height, &comp, STBI_rgb);
+		pixels = (Pixel*)stbi_loadf(filename.c_str(), &width, &height, &comp, STBI_rgb);
 		if (pixels) std::cout << "Loaded: " << filename << "\n";
 	}
 
@@ -157,7 +155,7 @@ public:
 
 	glm::vec3 sample(const glm::vec2& uv) const
 	{
-		glm::vec2 _uv = uv * glm::vec2(_width, _height);
+		glm::vec2 _uv = uv * glm::vec2(width, height);
 		glm::vec3 s00 = read_nearest(_uv + glm::vec2(-0.5f, -0.5f));
 		glm::vec3 s10 = read_nearest(_uv + glm::vec2(0.5f, -0.5f));
 		glm::vec3 s01 = read_nearest(_uv + glm::vec2(-0.5f, 0.5f));
