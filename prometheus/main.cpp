@@ -20,7 +20,8 @@ const uint preview_height = static_cast<uint>((preview_width * aspect_height / a
 
 const float squeeze = 1.0f;
 
-Scene scene("./res/", "s-91x-pegasus.obj", "./res/ev_map.hdr");
+Scene scene("./res/", "s-91x-pegasus.obj", "./res/belfast_sunset_puresky_4k.hdr");
+//Scene scene("./res/", "spacesuite-alt.obj", "./res/ev_map.hdr");
 Camera camera({preview_width, preview_height}, {aspect_width <= aspect_height ? sensor_size :  sensor_size * aspect_width / aspect_height,  aspect_height <= aspect_width ? sensor_size : sensor_size * aspect_height / aspect_width }, 50.0f, 1.4f, squeeze);
 PathTracer path_tracer(&scene, &camera);
 
@@ -225,6 +226,14 @@ void update()
 	glutPostRedisplay();
 }
 
+inline float evaluate_henyey_greenstein_phase(float g, float cos_theta)
+{
+	float g2 = g * g;
+	float d = 1.0f + g2 - 2.0f * g * cos_theta;
+	d = fast_sqrtf(std::abs(d * d * d));
+	return 0.25f / PI_F * (1.0f - g2) / d;
+}
+
 void draw()
 {
 	if(render_state == 0)
@@ -424,6 +433,26 @@ void draw()
 	}
 }
 
+inline glm::vec3 sample_henyey_greenstein_phase(float g, RandomNumberGenerator& rng)
+{
+	float cos_theta;
+	if(std::abs(g) < 1.0e-3f)
+	{
+		cos_theta = rng.randf() * 2.0f - 1.0f;
+	}
+	else
+	{
+		float g2 = g * g;
+		float sqr_term = (1.0f - g2) / (1.0f - g + 2.0f * g * rng.randf());
+		cos_theta = (1.0f + g2 - sqr_term * sqr_term) / (2.0f * g);
+	}
+	cos_theta = glm::clamp(cos_theta, -1.0f, 1.0f);
+
+	float phi = rng.randf() * PI_F * 2.0f;
+	float sin_theta = fast_sqrtf(1.0f - cos_theta * cos_theta);
+	return glm::vec3(sin_theta * cosf(phi), sin_theta * sinf(phi), cos_theta);
+}
+
 void initalize_renderer()
 {
 	//opengl render texture
@@ -470,8 +499,6 @@ void uninitalize_renderer()
 
 int main(int argc, char* argv[])
 {
-	SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-
 	_CrtSetDbgFlag(~0);
 	{
 		glutInit(&argc, argv);

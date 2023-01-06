@@ -114,24 +114,6 @@ void PathTracer::_cast_tile(uint tile_x, uint tile_y)
 
 #include "volume.hpp"
 
-/*
-float PathTracer::preform_nee(const Interaction& interaction, const glm::vec3& pos, const glm::vec3 wo, uint lambda, RandomNumberGenerator& rng)
-{
-	Hit light_hit;
-	glm::vec3 wi;
-	float light_pdf = _scene->sample_mesh_light(pos, rng, light_hit, wi);
-	Ray light_ray(pos, ray.t_min, wi, light_hit.t); uint light_id = light_hit.id;
-	light_hit.t = light_ray.t_max;
-	intersect(light_ray, packed_nodes, _scene->mesh, light_hit); _thread_stats[thread_index].ray_count++;
-	if (light_id == light_hit.id && !volume.intersect(light_ray, light_hit, rng))
-	{
-		Interaction light_interaction = _scene->gen_interaction(light_ray, light_hit);
-		return interaction.evaluate_bsdf(wo, wi, lambda) * light_interaction.sample_radiance(lambda) / light_pdf;
-	}
-	return 0.0f;
-}
-*/
-
 static inline float compute_weight(float pdf0, float pdf1)
 {
 	float n = pdf0 * pdf0;
@@ -151,12 +133,17 @@ void PathTracer::_trace_tile(uint tile_x, uint tile_y)
 			uint frame_y = tile_y + y;
 			uint frame_index = frame_y * _camera->sensor_res.x + frame_x;
 			RandomNumberGenerator rng(((uint)frame_index + 314159u * frames_accumulated));
+			RandomNumberGenerator rng_alt(((uint)frame_index + 314159u * frames_accumulated));
 
 			//allow samples 2 stops above clipping_point
-			glm::vec3 radiance_clamp = std::exp2f(2.0f) * glm::vec3(1.0f) * (4.0f * 100.0f / _camera->_iso);
+			float radiance_clamp = std::exp2f(4.0f) * (4.0f * 100.0f / _camera->_iso);
 
-			uint num_primary_samples = 0;
-			glm::vec3 color(0.0f), albedo(0.0f);
+			constexpr int _max_output_buckets = 1;
+			glm::vec3 output_buckets[_max_output_buckets];
+			for(uint i = 0; i < _max_output_buckets; ++i)
+				output_buckets[i] = glm::vec3(0.0f);
+
+			glm::vec3 albedo(0.0f);
 			for (uint i = 0; i < _samples_per_pixel; ++i)
 			{
 				float throughput = 1.0f, radiance = 0.0f, brdf_pdf = 1.0f, light_pdf = 0.0f, ev_pdf = 0.0f, lambda_pdf = 1.0f, light_weight = 0.0f, ev_weight = 0.0f;;
@@ -167,16 +154,17 @@ void PathTracer::_trace_tile(uint tile_x, uint tile_y)
 
 				for (uint j = 0; j < _max_bounces; ++j)
 				{
-					if (std::isnan(glm::length2(ray.d))) break; //TODO find where nan is coming from
+					//if (std::isnan(glm::length2(ray.d))) __debugbreak();
 
 					hit.t = ray.t_max;
 					bool instersected = __intersect(ray, _scene->packed_nodes, _scene->mesh, hit); tile_ray_count++;
 
+					Interaction interaction;
 					if(j == 0)
 					{
 						if(instersected)
 						{
-							Interaction interaction = _scene->gen_interaction(ray, hit, rng);
+							Interaction interaction = _scene->gen_interaction(ray, hit, rng_alt);
 							albedo += lrgb_to_xyz(interaction.albedo);
 						}
 						else
@@ -184,13 +172,26 @@ void PathTracer::_trace_tile(uint tile_x, uint tile_y)
 							//background
 							albedo += lrgb_to_xyz(_scene->sample_enviornment(ray.d));
 						}
+
+						//float diffusion_strength = 0.0f;
+						//if(rng.randf() < diffusion_strength)
+						//{
+						//	interaction.type = MEI;
+						//	interaction.albedo = glm::vec3(1.0f);
+						//	interaction.anisotropy = 0.98f;
+						//
+						//	hit.t = ray.t_min;
+						//
+						//	instersected = true;
+						//	goto DIFFUSION_SKIP;
+						//}
 					}
 
 					instersected |= _scene->volume.intersect(ray, lambda, hit, rng);
 
 					if(instersected)
 					{
-						Interaction interaction = _scene->gen_interaction(ray, hit, rng);
+						interaction = _scene->gen_interaction(ray, hit, rng);
 						if(interaction.type == EMISIVE)
 						{
 							float brdf_weight = 1.0f - light_weight;
@@ -198,11 +199,12 @@ void PathTracer::_trace_tile(uint tile_x, uint tile_y)
 							break;
 						}
 
+					DIFFUSION_SKIP:
 						glm::vec3 pos = ray.o + ray.d * hit.t, wo = -ray.d, wi;
 						float bsdf_throughput = interaction.sample_bsdf(wo, lambda, rng, wi, brdf_pdf);
-						if(brdf_pdf == 0.0f) break;
 
 					#if 1
+						//mesh light NEE
 						Hit light_hit; glm::vec3 lwi;
 						_scene->sample_mesh_light(pos, rng, light_hit, lwi, light_pdf);
 						if(light_pdf > 0.0f)
@@ -224,6 +226,7 @@ void PathTracer::_trace_tile(uint tile_x, uint tile_y)
 					#endif
 
 					#if 1
+						//ev map NEE
 						glm::vec3 ev_value; glm::vec3 ev_wi;
 						_scene->sample_enviorment_light(rng, ev_value, ev_wi, ev_pdf);
 						if(ev_pdf > 0.0f)
@@ -241,10 +244,11 @@ void PathTracer::_trace_tile(uint tile_x, uint tile_y)
 									//_scene->volume.compute_attenuation(ev_hit.t, lambda) *
 									d65[lambda] * glm::dot(ev_value, bias_rgb[lambda]) / ev_pdf;
 							}
-							//else ev_weight = ev_pdf = 0.0f;
 						}
 						else ev_weight = ev_pdf = 0.0f;
 					#endif
+
+						if(brdf_pdf == 0.0f) break;
 								
 						throughput *= bsdf_throughput;
 						ray.o = pos;
@@ -261,19 +265,39 @@ void PathTracer::_trace_tile(uint tile_x, uint tile_y)
 					}
 				}
 
-				if (!std::isnan(radiance)) //TODO: track down where the nans are propagating from
-					color += glm::clamp(Camera::sensor_response(lambda) * radiance / lambda_pdf, glm::vec3(0.0f), radiance_clamp);
+				//if(std::isnan(radiance)) __debugbreak(); //TODO: track down where the nans are propagating from
+				glm::vec3 sample_color = Camera::sensor_response(lambda) * radiance / lambda_pdf;
+				sample_color = glm::clamp(sample_color, 0.0f, radiance_clamp);
+				output_buckets[i % _max_output_buckets] += sample_color;
 			}
 
 			if(frames_accumulated > 0)
 			{
 				float sample_weight = 1.0f / (1.0f + frames_accumulated);
-				_camera->clean_data_buffer[frame_index] = glm::mix(_camera->clean_data_buffer[frame_index], color / static_cast<float>(_samples_per_pixel), sample_weight);
+				_camera->clean_data_buffer[frame_index] = glm::mix(_camera->clean_data_buffer[frame_index], output_buckets[0], sample_weight);
 			}
 			else
 			{
 				_camera->albedo_buffer[frame_index] = glm::clamp(albedo / static_cast<float>(_samples_per_pixel), 0.0f, 1.0f);
-				_camera->clean_data_buffer[frame_index] = color / static_cast<float>(_samples_per_pixel);
+
+				if(_samples_per_pixel >= _max_output_buckets)
+				{
+					for(uint i = 0; i < _max_output_buckets; ++i)
+					{
+						uint _samples = (_samples_per_pixel + _max_output_buckets - i - 1) / _max_output_buckets;
+						output_buckets[i] /= _samples;
+					}
+					
+					std::sort(output_buckets, output_buckets + _max_output_buckets, [](const glm::vec3& a, const glm::vec3& b) -> bool { 
+						glm::vec3 weights(1.0f, 1.0f, 1.0f);
+						return glm::dot(a, weights) > glm::dot(b, weights); });
+
+					_camera->clean_data_buffer[frame_index] = output_buckets[_max_output_buckets / 2];
+				}
+				else
+				{
+					_camera->clean_data_buffer[frame_index] = output_buckets[0] / static_cast<float>(_samples_per_pixel);
+				}
 			}
 		}
 	}

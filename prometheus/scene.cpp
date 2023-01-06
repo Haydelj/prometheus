@@ -15,22 +15,50 @@ Scene::Scene(std::string file_path, std::string file_name, std::string ev_file_p
 	volume_materials[0].phase = 1;
 	volume_materials[0].anisotropy = 0.90f;
 
-
-	ev_light_cdf_total = 0.0f;
+	float ev_pdf_sum = 0.0f;
 	if(ev_file_path != "")
 	{
 		for(uint i = 0; i < ev_map.width * ev_map.height; ++i)
 		{
-			ev_light_cdf.push_back(ev_light_cdf_total);
-
+			float y = ((i / ev_map.width) + 0.5f) / (float)ev_map.height;
+			float r = std::abs(sin(y * PI_F));
 			glm::vec3 value = *(glm::vec3*)&ev_map.pixels[i];
-			float pdf = glm::dot(glm::vec3(1.0f), value);
-			ev_light_cdf_total += pdf;
+			float pdf = glm::dot(glm::vec3(1.0f), value) * r;
+
+			ev_cdf.push_back(ev_pdf_sum);
+			ev_pdf.push_back(pdf);
+			ev_pdf_sum += pdf;
 		}
 
-		for(uint i = 0; i < ev_light_cdf.size(); ++i)
-			ev_light_cdf[i] /= ev_light_cdf_total;
+		for(uint i = 0; i < ev_cdf.size(); ++i)
+		{
+			ev_cdf[i] /= ev_pdf_sum;
+
+			ev_pdf[i] /= ev_pdf_sum;
+			ev_pdf[i] *= ev_pdf.size();
+		}
 	}
+
+	float lambda_pdf_total = 0.0f;
+	for(uint i = 0; i < 391; ++i)
+	{
+		uint lambda = i + 390;
+
+		float pdf = d65[lambda];// *glm::dot(glm::vec3(1.0f, 1.0f, 1.0f), cie_xyz_bar[lambda]);
+		lambda_cdf.push_back(lambda_pdf_total);
+		lambda_pdf.push_back(pdf);
+		lambda_pdf_total += pdf;
+	}
+
+	for(uint i = 0; i < lambda_cdf.size(); ++i)
+	{
+		lambda_cdf[i] /= lambda_pdf_total;
+
+		lambda_pdf[i] /= lambda_pdf_total;
+		lambda_pdf[i] *= lambda_pdf.size();
+	}
+
+	printf("%f\n", lambda_pdf_total);
 }
 
 
@@ -306,41 +334,35 @@ bool Scene::load_mtl(const char* file_path)
 	for(uint i = 0; i < mesh.material_indices.size(); ++i)
 		mesh.material_indices[i] = material_reassignment_map[mesh.material_indices[i]];
 
-
-	mesh_light_cdf_total = 0.0f;
+	ml_area = 0.0f;
+	float ml_pdf_sum = 0.0f;
 	for(uint i = 0; i < mesh.material_indices.size(); ++i)
 	{
 		if(surface_materials[mesh.material_indices[i]].emission_index) //zero coresponds to zero vector luminance
 		{
-			mesh_light_cdf.push_back(mesh_light_cdf_total);
 			glm::uvec3 vi = mesh.vertex_indices[i];
 			Triangle tri(mesh.vertices[vi[0]], mesh.vertices[vi[1]], mesh.vertices[vi[2]]);
 			
-			float pdf = tri.area(); // *texture_multiplyers[surface_materials[mesh.material_indices[i]].emission_index];
-			mesh_light_cdf_total += pdf;
+			float area = tri.area();
+			float intens = texture_multiplyers[surface_materials[mesh.material_indices[i]].emission_index];
+			float pdf = intens * area;
+			ml_area += area;
+
+			ml_cdf.push_back(ml_pdf_sum);
+			ml_pdf.push_back(pdf);
+			ml_pdf_sum += pdf;
+
 			mesh_light_indices.push_back(i);
 		}
 	}
 
-	for(uint i = 0; i < mesh_light_cdf.size(); ++i)
-		mesh_light_cdf[i] /= mesh_light_cdf_total;
-
-	illuminant_pdf.resize(391);
-	illuminant_cdf_total = 0.0f;
-	for (uint i = 0; i < 391; ++i)
+	for(uint i = 0; i < ml_cdf.size(); ++i)
 	{
-		uint lambda = i + 390;
-		illuminant_cdf.push_back(illuminant_cdf_total);
+		ml_cdf[i] /= ml_pdf_sum;
 
-		float pdf = d65[lambda] * glm::dot(glm::vec3(1.0f, 1.0f, 1.0f), cie_xyz_bar[lambda]);
-		illuminant_pdf[i] = pdf;
-		illuminant_cdf_total += pdf;
+		ml_pdf[i] /= ml_pdf_sum;
+		ml_pdf[i] *= ml_pdf.size();
 	}
-
-	for (uint i = 0; i < illuminant_cdf.size(); ++i)
-		illuminant_cdf[i] /= illuminant_cdf_total;
-
-	printf("%f\n", illuminant_cdf_total);
 
 	printf("Loaded: %s \n", file_path);
 
@@ -350,24 +372,24 @@ bool Scene::load_mtl(const char* file_path)
 uint Scene::gen_lambda(RandomNumberGenerator& rng, float& pdf)
 {
 	uint start = 0;
-	uint end = illuminant_cdf.size();
+	uint end = lambda_cdf.size();
 	float rand = rng.randf();
 	while ((start + 1) != end)
 	{
 		uint middle = (start + end) / 2;
-		if (rand >= illuminant_cdf[middle]) start = middle;
+		if (rand >= lambda_cdf[middle]) start = middle;
 		else                                end = middle;
 	}
 
 	uint lambda = start + 390;
-	pdf = illuminant_pdf[start] * illuminant_cdf.size() / illuminant_cdf_total;
+	pdf = lambda_pdf[start];
 	return lambda;
 }
 
 void Scene::sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng, Hit& hit, glm::vec3& wi, float& pdf)
 {
 	uint start = 0;
-	uint end = mesh_light_cdf.size();
+	uint end = ml_cdf.size();
 
 	if(end == start)
 	{
@@ -379,7 +401,7 @@ void Scene::sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng, 
 	while((start + 1) != end)
 	{
 		uint middle = (start + end) / 2;
-		if(rand >= mesh_light_cdf[middle]) start = middle;
+		if(rand >= ml_cdf[middle]) start = middle;
 		else                               end = middle;
 	}
 
@@ -396,29 +418,23 @@ void Scene::sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng, 
 	glm::vec3 spos = tri.vrts[0] * hit.bc[0] + tri.vrts[1] * hit.bc[1] + tri.vrts[2] * (1.0f - hit.bc[0] - hit.bc[1]);
 	glm::vec3 dir = spos - pos;
 	hit.t = glm::length(dir);
-	wi = glm::normalize(dir);
 
 	glm::vec3 gn = glm::normalize(glm::cross(tri.vrts[1] - tri.vrts[0], tri.vrts[2] - tri.vrts[0]));
-	hit.ff = glm::dot(gn, wi) <= 0.0f;
+	hit.ff = glm::dot(gn, dir) <= 0.0f;
 	if(!hit.ff) gn *= -1.0f;
 
 	uint mi = mesh.material_indices[hit.id];
 	SurfaceMaterial material = surface_materials[mi];
-	//Interaction interaction;
-	//interaction.emission = textures[material.emission_index].sample(uv) * texture_multiplyers[material.emission_index];
 
-	//float element_pdf = tri.area() * texture_multiplyers[material.emission_index];
+	pdf = ml_pdf[start] * glm::length2(dir) / (glm::dot(gn, -wi) * ml_area);
 
-	//pdf = glm::length2(dir) / glm::dot(n, -wi) * 1.0f / tri.area() * tri.area() * intens / mesh_light_cdf_total;
-	//pdf = intens * mesh_light_cdf.size() / mesh_light_cdf_total;
-
-	pdf = (hit.t * hit.t) / (glm::dot(gn, -wi) * tri.area());
+	wi = glm::normalize(dir);
 }
 
  void Scene::sample_enviorment_light(RandomNumberGenerator& rng, glm::vec3& value, glm::vec3& wi, float& pdf)
 {
 	uint start = 0;
-	uint end = ev_light_cdf.size();
+	uint end = ev_cdf.size();
 
 	if(end == start)
 	{
@@ -430,30 +446,30 @@ void Scene::sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng, 
 	while((start + 1) != end)
 	{
 		uint middle = (start + end) / 2;
-		if(rand >= ev_light_cdf[middle]) start = middle;
+		if(rand >= ev_cdf[middle]) start = middle;
 		else                             end = middle;
 	}
 
-	value = *(glm::vec3*)&ev_map.pixels[start];
-	glm::uvec2 uv(start % ev_map.width, start / ev_map.width);
-	glm::vec2 st(uv.x / (float)ev_map.width, uv.y / (float)ev_map.height);
+	glm::vec2 uv(start % ev_map.width, start / ev_map.width);
+	uv += rng.randv2();
+	glm::vec2 st(uv.x /ev_map.width, uv.y / ev_map.height);
 	glm::vec2 pc(st.x * 2.0f * PI_F, st.y * PI_F);
 
 	wi.x = sin(pc.y) * cos(pc.x);
 	wi.z = sin(pc.y) * sin(pc.x);
 	wi.y = -cos(pc.y);
 
-	float element_pdf = glm::dot(glm::vec3(1.0f), value);
-	pdf = element_pdf * ev_light_cdf.size() / (ev_light_cdf_total * 4.0f * PI_F);
+	pdf = ev_pdf[start];
+	value = ev_map.sample(st) * (4.0f * PI_F);
 }
 
 glm::vec3 Scene::sample_enviornment(const glm::vec3& wi)
 { 
-	if(ev_light_cdf.size() == 0) return glm::vec3(0.0f);
+	if(ev_cdf.size() == 0) return glm::vec3(0.0f);
 
 	glm::vec3 uv;
-	uv.x = glm::atan(wi.z, wi.x) / (2.0f * PI_F);
-	uv.y = glm::acos(-wi.y) / PI_F;
+	uv.x = glm::atan(wi.z, wi.x) * (1.0f / (2.0f * PI_F));
+	uv.y = glm::acos(-wi.y) * (1.0f / PI_F);
 	return ev_map.sample(uv);
 }
 
@@ -518,23 +534,10 @@ Interaction Scene::gen_interaction(const Ray& ray, const Hit& hit, RandomNumberG
 			return interaction;
 		}
 
-		float metalness = textures[material.metalness_index].sample(uv)[0];
-		//float r0 = glm::mix(0.04f, 0.8f, metalness);
-		//float f = f_schlick_r0(glm::dot(interaction.n, -ray.d), r0);
-
-		float f = 0.5f * (1.0f - metalness);
-		if(rng.randf() < f)
-		{
-			interaction.type = LAMBERTIAN;
-			interaction.albedo = glm::mix(textures[material.albedo_index].sample(uv), glm::vec3(0.0f), metalness) / f;
-		}
-		else
-		{
-			interaction.type = GGX;
-			interaction.albedo = glm::mix(glm::vec3(1.0f), textures[material.albedo_index].sample(uv), metalness) / (1.0f - f);
-			interaction.roughness = textures[material.roughness_index].sample(uv)[0];
-			interaction.metalness = metalness;
-		}
+		interaction.type = GGX;
+		interaction.albedo = textures[material.albedo_index].sample(uv);
+		interaction.roughness = textures[material.roughness_index].sample(uv)[0];
+		interaction.metalness = textures[material.metalness_index].sample(uv)[0];
 	}
 	else
 	{

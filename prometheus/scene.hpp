@@ -38,16 +38,16 @@ public:
 	HDRImageTexture ev_map;
 
 private:
-	float mesh_light_cdf_total;
-	std::vector<float> mesh_light_cdf;
+	float ml_area;
+	std::vector<float> ml_cdf;
+	std::vector<float> ml_pdf;
 	std::vector<uint> mesh_light_indices;
 
-	std::vector<float> ev_light_cdf;
-	float ev_light_cdf_total;
+	std::vector<float> ev_cdf;
+	std::vector<float> ev_pdf;
 
-	float illuminant_cdf_total;
-	std::vector<float> illuminant_cdf;
-	std::vector<float> illuminant_pdf;
+	std::vector<float> lambda_cdf;
+	std::vector<float> lambda_pdf;
 
 public:
 	Scene(std::string file_path, std::string file_name, std::string ev_file_path = "");

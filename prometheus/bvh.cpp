@@ -96,7 +96,7 @@ uint BVH::_BuildEvent::split_build_objects(AABB aabb, BuildObject* build_objects
 	float inv_aabb_sa = 1.0f / aabb.surface_area();
 
 	uint axis = aabb.longest_axis();
-	//for (uint axis = 0; axis < 3; ++axis)
+	for (axis = 0; axis < 3; ++axis)
 	{
 		_BuildObjectComparatorSpacial comparator(axis);
 		std::sort(build_objects + start, build_objects + end, comparator);
@@ -134,9 +134,13 @@ uint BVH::_BuildEvent::split_build_objects(AABB aabb, BuildObject* build_objects
 			}
 		}
 	}
+	if(axis == 3) axis = 2;
 
-	//_BuildObjectComparatorSpacial comparator(best_axis);
-	//std::sort(build_objects + start, build_objects + end, comparator);
+	if(axis != best_axis)
+	{
+		_BuildObjectComparatorSpacial comparator(best_axis);
+		std::sort(build_objects + start, build_objects + end, comparator);
+	}
 
 	if (best_spliting_index == start)
 	{
