@@ -20,8 +20,8 @@ const uint preview_height = static_cast<uint>((preview_width * aspect_height / a
 
 const float squeeze = 1.0f;
 
-Scene scene("./res/", "s-91x-pegasus.obj", "./res/belfast_sunset_puresky_4k.hdr");
-//Scene scene("./res/", "spacesuite-alt.obj", "./res/ev_map.hdr");
+Scene scene("./res/", "s-91x-pegasus.obj", "./res/textures/", "spruit_sunrise_4k.hdr");
+//Scene scene("./res/", "sponza.obj", "./res/textures/", "kloofendal_38d_partly_cloudy_puresky_4k.hdr");
 Camera camera({preview_width, preview_height}, {aspect_width <= aspect_height ? sensor_size :  sensor_size * aspect_width / aspect_height,  aspect_height <= aspect_width ? sensor_size : sensor_size * aspect_height / aspect_width }, 50.0f, 1.4f, squeeze);
 PathTracer path_tracer(&scene, &camera);
 
@@ -32,9 +32,9 @@ float camera_focal_distance = 5.0f;
 float camera_rotation_delta = 0.0f;
 float camera_inclination_delta= 0.0f;
 
-float camera_focal_length = 70.0f;
+float camera_focal_length = 40.0f;
 float camera_iso = 100.0f;
-int camera_aperature_index = 3;
+int camera_aperature_index = 2;
 glm::vec3 camera_position(0.0f, 0.0f, -5.0f);
 glm::vec3 up(0.0f, 1.0f, 0.0f);
 
@@ -110,7 +110,7 @@ void key_down(unsigned char key, int x, int y)
 		else
 		{
 			path_tracer.ray_cast = true;
-			path_tracer.set_max_bounces(1);
+			path_tracer.set_max_bounces(4);
 			path_tracer.set_samples_per_pixel(1);
 
 			change_res({ preview_width, preview_height });
@@ -132,6 +132,10 @@ void key_down(unsigned char key, int x, int y)
 	if(key == 'f')
 	{
 		full_res = !full_res;
+	}
+	if(key == 'n')
+	{
+		path_tracer.use_nee = !path_tracer.use_nee;
 	}
 	key_states[key] = true;
 }
@@ -485,7 +489,7 @@ void initalize_renderer()
 	glUniform1i(glGetUniformLocation(gl_shader_program, "u_texture"), 0);
 
 	path_tracer.ray_cast = true;
-	path_tracer.set_max_bounces(2);
+	path_tracer.set_max_bounces(4);
 	path_tracer.set_samples_per_pixel(1);
 
 	printf("\n");
@@ -499,6 +503,9 @@ void uninitalize_renderer()
 
 int main(int argc, char* argv[])
 {
+	uint morton = mortonize({1023, 1023});
+	printf("%d\n", morton);
+
 	_CrtSetDbgFlag(~0);
 	{
 		glutInit(&argc, argv);

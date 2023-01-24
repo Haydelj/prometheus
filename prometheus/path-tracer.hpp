@@ -21,6 +21,7 @@ public:
 	std::atomic_uint64_t ray_count{0};
 	bool done{false};
 
+	bool use_nee{true};
 	uint frames_accumulated{0};
 	bool ray_cast{false};
 	std::vector<Tile> tiles;

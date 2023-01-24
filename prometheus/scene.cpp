@@ -1,8 +1,8 @@
 #include "scene.hpp"
 
-Scene::Scene(std::string file_path, std::string file_name, std::string ev_file_path) : mesh(file_path, file_name), ev_map(ev_file_path)
+Scene::Scene(std::string file_path, std::string file_name, std::string texture_path, std::string ev_file_path) : mesh(file_path, file_name), ev_map(texture_path + ev_file_path)
 {
-	if(mesh.mtl_lib != "") load_mtl((file_path + mesh.mtl_lib).c_str());
+	if(mesh.mtl_lib != "") load_mtl((file_path + mesh.mtl_lib).c_str(), texture_path);
 
 	gen_packed_bvh_4(*mesh.bvh, packed_nodes);
 
@@ -37,6 +37,16 @@ Scene::Scene(std::string file_path, std::string file_name, std::string ev_file_p
 			ev_pdf[i] /= ev_pdf_sum;
 			ev_pdf[i] *= ev_pdf.size();
 		}
+
+		glm::vec3 value(0.0f);
+		RandomNumberGenerator rng;
+		for(uint i = 0; i < 64; ++i)
+		{
+			glm::vec3 temp_value; glm::vec3 wi; float pdf;
+			sample_enviorment_light(rng, temp_value, wi, pdf);
+			value += temp_value / pdf;
+		}
+		printf("value: %f\n", value.x);
 	}
 
 	float lambda_pdf_total = 0.0f;
@@ -114,14 +124,24 @@ static inline std::string read_str(char* data, size_t& index)
 	return str;
 }
 
+static inline std::string swap_path(std::string current_path, std::string new_path)
+{
+	int i = 0;
+	for(i = current_path.size() - 2; i >= 0; --i)
+		if(current_path.at(i) == '/')
+			break;
+
+	return new_path + current_path.substr(i + 1);;
+}
+
 static inline std::string to_string(glm::vec3 v)
 {
 	return std::to_string(v[0]) + " " + std::to_string(v[1]) + " " + std::to_string(v[2]);
 }
 
-bool Scene::load_mtl(const char* file_path)
+bool Scene::load_mtl(std::string file_path, std::string texture_path)
 {
-	printf("Loading: %s\r", file_path);
+	printf("Loading: %s\r", file_path.c_str());
 
 	std::ifstream is(file_path);
 	if(!is.is_open()) return false;
@@ -255,7 +275,7 @@ bool Scene::load_mtl(const char* file_path)
 		{
 			if(data[index - 2] == 'd') //map_Kd
 			{
-				std::string str = read_str(data, index);
+				std::string str = swap_path(read_str(data, index), texture_path);
 				if (texture_index_map.find(str) == texture_index_map.end())
 				{
 					texture_index_map[str] = textures.size();
@@ -266,7 +286,7 @@ bool Scene::load_mtl(const char* file_path)
 			}
 			else if(data[index - 2] == 's') //map_Ns
 			{
-				std::string str = read_str(data, index);
+				std::string str = swap_path(read_str(data, index), texture_path);
 				if (texture_index_map.find(str) == texture_index_map.end())
 				{
 					texture_index_map[str] = textures.size();
@@ -274,6 +294,17 @@ bool Scene::load_mtl(const char* file_path)
 				}
 
 				surface_materials.back().roughness_index = texture_index_map[str];
+			}
+			else if(data[index - 2] == 'l') //map_refl
+			{
+				std::string str = swap_path(read_str(data, index), texture_path);
+				if(texture_index_map.find(str) == texture_index_map.end())
+				{
+					texture_index_map[str] = textures.size();
+					textures.emplace_back(str, false);
+				}
+
+				surface_materials.back().metalness_index = texture_index_map[str];
 			}
 			else if (data[index - 2] == 'p') //map_Bump
 			{
@@ -283,7 +314,7 @@ bool Scene::load_mtl(const char* file_path)
 					while(data[index++] != ' ');
 				}
 
-				std::string str = read_str(data, index);
+				std::string str = swap_path(read_str(data, index), texture_path);
 				if (texture_index_map.find(str) == texture_index_map.end())
 				{
 					texture_index_map[str] = textures.size();
@@ -295,9 +326,10 @@ bool Scene::load_mtl(const char* file_path)
 			break;
 		}
 
+	#if 0
 		case refl:
 		{
-			std::string str = read_str(data, index);
+			std::string str = swap_path(read_str(data, index), texture_path);
 			if(texture_index_map.find(str) == texture_index_map.end())
 			{
 				texture_index_map[str] = textures.size();
@@ -306,6 +338,8 @@ bool Scene::load_mtl(const char* file_path)
 			surface_materials.back().metalness_index = texture_index_map[str];
 			break;
 		}
+	#endif
+
 
 		case Ks: //na
 		case Ka: //na
@@ -344,7 +378,9 @@ bool Scene::load_mtl(const char* file_path)
 			Triangle tri(mesh.vertices[vi[0]], mesh.vertices[vi[1]], mesh.vertices[vi[2]]);
 			
 			float area = tri.area();
-			float intens = texture_multiplyers[surface_materials[mesh.material_indices[i]].emission_index];
+			SurfaceMaterial mat = surface_materials[mesh.material_indices[i]];
+			glm::vec3 emission = textures[mat.emission_index].sample({0.0f, 0.0f}) * texture_multiplyers[mat.emission_index];
+			float intens = glm::dot(glm::vec3(1.0f), emission);
 			float pdf = intens * area;
 			ml_area += area;
 
@@ -364,7 +400,7 @@ bool Scene::load_mtl(const char* file_path)
 		ml_pdf[i] *= ml_pdf.size();
 	}
 
-	printf("Loaded: %s \n", file_path);
+	printf("Loaded: %s \n", file_path.c_str());
 
 	return true;
 }
@@ -426,9 +462,9 @@ void Scene::sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng, 
 	uint mi = mesh.material_indices[hit.id];
 	SurfaceMaterial material = surface_materials[mi];
 
-	pdf = ml_pdf[start] * glm::length2(dir) / (glm::dot(gn, -wi) * ml_area);
-
+	float r2 = glm::length2(dir);
 	wi = glm::normalize(dir);
+	pdf = ml_pdf[start] * r2 / (glm::dot(gn, -wi) * tri.area());
 }
 
  void Scene::sample_enviorment_light(RandomNumberGenerator& rng, glm::vec3& value, glm::vec3& wi, float& pdf)
@@ -459,8 +495,8 @@ void Scene::sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng, 
 	wi.z = sin(pc.y) * sin(pc.x);
 	wi.y = -cos(pc.y);
 
-	pdf = ev_pdf[start];
-	value = ev_map.sample(st) * (4.0f * PI_F);
+	pdf = ev_pdf[start] / (4.0f * PI_F);
+	value = ev_map.sample(st);
 }
 
 glm::vec3 Scene::sample_enviornment(const glm::vec3& wi)
