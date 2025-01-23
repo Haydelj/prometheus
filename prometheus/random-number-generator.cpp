@@ -10,19 +10,18 @@ void RandomNumberGenerator::seed(uint32_t seed)
 	_rng_state = _hash((seed | 1u << 31) * 2147483647u);
 }
 
-float RandomNumberGenerator::randf()
-{
-	uint32_t r = _rng_state;
-	_rng_state = _fast_hash(_rng_state);
-	return _build_float(r);
-}
-
 uint32_t RandomNumberGenerator::randi()
 {
 	uint32_t r = _rng_state;
-	_rng_state = _fast_hash(_rng_state);
+	_rng_state = _faster_hash(_rng_state);
 	return r;
 }
+
+float RandomNumberGenerator::randf()
+{
+	return _build_float(randi());
+}
+
 
 uint32_t RandomNumberGenerator::_hash(uint32_t u)
 {
@@ -43,6 +42,11 @@ uint32_t RandomNumberGenerator::_fast_hash(uint32_t u)
 	u ^= u >> 11;
 	u += u << 15;
 	return u;
+}
+
+uint32_t RandomNumberGenerator::_faster_hash(uint32_t u)
+{
+	return 1664525 * u + 1013904223;
 }
 
 float RandomNumberGenerator::_build_float(uint32_t u)

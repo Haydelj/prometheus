@@ -41,7 +41,7 @@ void PathTracer::render()
 
 void PathTracer::_cast()
 {
-	tbb::parallel_for(tbb::blocked_range<int>(0, tiles.size()), [&](tbb::blocked_range<int> r)
+	tbb::parallel_for(tbb::blocked_range<int>::blocked_range(0, (int)tiles.size()), [&](tbb::blocked_range<int> r)
 	{
 		for(uint tile = r.begin(); tile < r.end(); ++tile)
 		{
@@ -54,7 +54,7 @@ void PathTracer::_cast()
 
 void PathTracer::_trace()
 {
-	tbb::parallel_for(tbb::blocked_range<int>(0, tiles.size()), [&](tbb::blocked_range<int> r)
+	tbb::parallel_for(tbb::blocked_range<int>::blocked_range(0, (int)tiles.size()), [&](tbb::blocked_range<int> r)
 	{
 		for(uint tile = r.begin(); tile < r.end(); ++tile)
 		{

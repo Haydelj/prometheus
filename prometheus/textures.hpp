@@ -2,16 +2,6 @@
 #include "stdafx.hpp"
 #include "color.hpp"
 
-static uint mortonize(glm::uvec2 uv)
-{
-	return _pdep_u32(uv[0], 0x55555555) | _pdep_u32(uv[1], ~0x55555555);
-}
-
-static glm::uvec2 demortonize(uint index)
-{
-	return glm::uvec2(_pext_u32(index, 0x55555555), _pext_u32(index, ~0x55555555));
-}
-
 class Texture
 {
 private:
@@ -28,16 +18,10 @@ private:
 	int _height;
 	bool _srgb;
 
-	inline glm::vec3 read(const glm::uvec2& uv) const
+	inline glm::vec3 read(const glm::ivec2& iuv) const
 	{
-	#if 0
-		uint i = uv.y * _width + uv.x;
+		uint i = iuv.y * _width + iuv.x;
 		return glm::vec3(_pixels[i].r, _pixels[i].g, _pixels[i].b) * (1.0f / 255.0f);
-	#else
-		uint i = mortonize(uv);
-		return glm::vec3(_pixels[i].r, _pixels[i].g, _pixels[i].b) * (1.0f / 255.0f);
-
-	#endif
 	}
 
 	inline glm::ivec2 get_nearest(const glm::vec2& uv) const
@@ -77,11 +61,7 @@ public:
 
 		_pixels = _new _Pixel[_width * _height];
 		for(uint i = 0; i < _width * _height * 4; ++i)
-		{
-			glm::uvec2 uv = {i % _width, i / _width};
-			uint t = mortonize(uv);
-			((uint8_t*)_pixels)[t] = data[i];
-		}
+			((uint8_t*)_pixels)[i] = data[i];
 
 		stbi_image_free(data);
 		printf("Loaded: %s \n", filename.c_str());
@@ -111,9 +91,10 @@ public:
 
 	glm::vec3 sample(const glm::vec2& uv) const
 	{
-		if(_width == 1 && _height == 1) return read_nearest(glm::vec2(0.0f));
+		if(_width == 0 && _height == 0) return glm::vec3(0.0f);
+		if(_width == 1 && _height == 1) return read({0, 0});
 
-		glm::vec2 _uv = glm::mod(uv, glm::vec2(1.0f)) * glm::vec2(_width, _height);
+		glm::vec2 _uv  = glm::mod(uv, glm::vec2(1.0f)) * glm::vec2(_width, _height);
 		glm::vec3 s00 = read_nearest(_uv + glm::vec2(-0.5f, -0.5f));
 		glm::vec3 s10 = read_nearest(_uv + glm::vec2(0.5f, -0.5f));
 		glm::vec3 s01 = read_nearest(_uv + glm::vec2(-0.5f, 0.5f));

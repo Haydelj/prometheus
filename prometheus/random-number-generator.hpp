@@ -26,6 +26,7 @@ public:
 private:
 	uint32_t _hash(uint32_t u);
 	uint32_t _fast_hash(uint32_t u);
+	uint32_t _faster_hash(uint32_t u);
 
 	float _build_float(uint32_t u);
 };

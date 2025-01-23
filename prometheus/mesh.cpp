@@ -1,24 +1,14 @@
 #include "mesh.hpp"
 
-Mesh::Mesh(std::string file_path, std::string file_name) : bvh(nullptr), mtl_lib("")
+Mesh::Mesh(std::string file_path, std::string file_name) : mtl_lib("")
 {
 	load_obj((file_path + file_name).c_str());
-	build_bvh();
-}
-
-Mesh::~Mesh()
-{
-	delete bvh;
+	//build_bvh();
 }
 
 void Mesh::build_bvh()
 {
-	std::vector<BuildObject> build_objects;
-	for(uint i = 0; i < size(); ++i)
-		build_objects.push_back(get_build_object(i));
 
-	bvh = _new BVH(build_objects);
-	reorder(build_objects);
 }
 
 static inline void consume_line(char* data, size_t& index)
@@ -26,102 +16,106 @@ static inline void consume_line(char* data, size_t& index)
 	while(data[index] != '\n') index++;
 	index++; //consume endline
 }
-
-static inline glm::vec2 read_vec2(char* data, size_t& index)
+static inline glm::vec2 read_vec2(char* line)
 {
 	glm::vec2 v;
-	for (uint i = 0; i < 2; ++i)
+	uint index = 0;
+	for(uint i = 0; i < 2; ++i)
 	{
 		uint start = index;
-		while (data[index] != ' ' && data[index] != '\n') index++;
-		char c = data[index];
-		data[index] = '\0';
-		v[i] = std::atof(&data[start]);
-		data[index] = c;
+		while(line[index] != ' ' && line[index] != '\0') index++;
+		char c = line[index];
+		line[index] = '\0';
+		v[i] = std::atof(&line[start]);
 
-		if (c == '\n') break; //can't consume endline outside of consume line by convetion
+		if(c == '\0') break; //can't consume endline outside of consume line by convetion
 		index++;
 	}
 
 	return v;
 }
 
-static inline glm::vec3 read_vec3(char* data, size_t& index)
+static inline glm::vec3 read_vec3(char* line)
 {
 	glm::vec3 v;
+	uint index = 0;
 	for(uint i = 0; i < 3; ++i)
 	{
 		uint start = index;
-		while(data[index] != ' ' && data[index] != '\n') index++;
-		char c = data[index];
-		data[index] = '\0';
-		v[i] = std::atof(&data[start]);
-		data[index] = c;
+		while(line[index] != ' ' && line[index] != '\0') index++;
+		char c = line[index];
+		line[index] = '\0';
+		v[i] = std::atof(&line[start]);
 
-		if(c == '\n') break; //can't consume endline outside of consume line by convetion
+		if(c == '\0') break;
 		index++;
 	}
 
 	return v;
 }
 
-static inline std::string read_str(char* data, size_t& index)
+static inline std::string read_str(char* data)
 {
-	std::string str = "";
-	while(data[index] != '\n')
-	{
-		str += data[index];
-		index++;
-	}
-	if(str.back() == '\r') str.pop_back();
+	std::string str = data;
+	while(str.back() == '\n' || str.back() == '\r') str.pop_back();
 	return str;
 }
 
-static inline void read_face(char* data, size_t& index, glm::uvec3& vrt_inds, glm::uvec3& txcd_inds, glm::uvec3& nrml_inds)
+static inline void read_face(char* line, glm::uvec3& vrt_inds, glm::uvec3& txcd_inds, glm::uvec3& nrml_inds)
 {
+	uint index = 0;
 	for(uint i = 0; i < 3; ++i)
 	{
-		char c;
-		uint start;
+		uint start = index;
+		while(line[index] != '/' && line[index] != ' ' && line[index] != '\0') ++index;
+		char c = line[index];
+		line[index] = '\0';
+		vrt_inds[i] = std::atoi(&line[start]) - 1;
 
-		start = index;
-		while(data[index] != '/' && data[index] != ' ' && data[index] != '\n') ++index;
-		c = data[index];
-		data[index] = '\0';
-		vrt_inds[i] = std::atoi(&data[start]) - 1;
-		data[index] = c;
-
-		if(c == '\n') break;
+		if(c == '\0') break;
 		index++;
 		if(c == ' ') continue;
 
 		start = index;
-		while(data[index] != '/' && data[index] != ' ' && data[index] != '\n') index++;
-		c = data[index];
-		data[index] = '\0';
-		uint txcd_ind = std::atoi(&data[start]);
+		while(line[index] != '/' && line[index] != ' ' && line[index] != '\0') index++;
+		c = line[index];
+		line[index] = '\0';
+		uint txcd_ind = std::atoi(&line[start]);
 		if(txcd_ind != 0) txcd_inds[i] = txcd_ind - 1;
-		data[index] = c;
 
-		if(c == '\n') break;
+		if(c == '\0') break;
 		index++;
 		if(c == ' ') continue;
 
 		start = index;
-		while(data[index] != ' ' && data[index] != '\n') index++;
-		c = data[index];
-		data[index] = '\0';
-		uint nrml_ind = std::atoi(&data[start]);
+		while(line[index] != ' ' && line[index] != '\0') index++;
+		c = line[index];
+		line[index] = '\0';
+		uint nrml_ind = std::atoi(&line[start]);
 		if(nrml_ind != 0) nrml_inds[i] = nrml_ind - 1;
-		data[index] = c;
 
-		if(c == '\n') break; //can't consume endline outside of consume line by convetion
+		if(c == '\0') break; //can't consume endline outside of consume line by convetion
 		index++;
 	}
 }
 
-bool Mesh::load_obj(char* data, size_t size)
+
+bool Mesh::load_obj(const char* file_path)
 {
+	printf("Loading: %s\r", file_path);
+
+	std::ifstream is(file_path);
+	if(!is.is_open()) return false;
+	is.seekg(0, std::ios_base::end);
+	std::size_t size = is.tellg();
+	is.seekg(0, std::ios_base::beg);
+
+	std::vector<char> data(size + 2);
+	is.read((char*)&data[0], size);
+	data[size] = '\n';
+	data.back() = '\0';
+	is.close();
+
 	//simple hashes for switch statement
 	constexpr uint8_t v = 'v' + ' ';
 
@@ -140,43 +134,56 @@ bool Mesh::load_obj(char* data, size_t size)
 
 	constexpr uint8_t s = 's' + ' ';
 
-	size_t index = 0;
-	size_t line_number = 0;
-	while(index < size)
-	{
-		if(data[index] == '\n')
-		{
-			index++;
-			line_number++;
-			continue;
-		}
+	uint64_t next_line_start = 0;
+	uint64_t line_number = 0;
 
-		if(data[index] == '#')
-		{
-			consume_line(data, index);
-			line_number++;
-			continue;
-		}
+	char c = data[next_line_start];
+	while(next_line_start < size)
+	{
+		data[next_line_start] = c;
+
+		//get the next line
+		uint64_t line_size = 0;
+		char* line = &data[next_line_start];
+		while(line[line_size++] != '\n');
+		next_line_start += line_size;
+
+		//insert null charter after newline
+		c = data[next_line_start];
+		data[next_line_start] = '\0';
+
+		//ignore comments and empty lines
+		if(line[0] != 'v' &&
+			line[0] != 'f' &&
+			line[0] != 'l' &&
+			line[0] != 'u' &&
+			line[0] != 'm' &&
+			line[0] != 'o' &&
+			line[0] != 'g' &&
+			line[0] != 's'
+			) continue;
 
 		//simple hash of first two characters on the line
-		uint8_t type = data[index] + data[index + 1];
+		uint8_t type = line[0] + line[1];
 
 		//advance to start of data
-		while(data[index] != ' ') index++;
-		while(data[index] == ' ') index++;
+		uint data_start_index = 0;
+		while(line[data_start_index] != ' ' && data_start_index < line_size) data_start_index++;
+		while(line[data_start_index] == ' ' && data_start_index < line_size) data_start_index++;
+		if(data_start_index == line_size) continue;
 
 		switch(type)
 		{
 		case v:
-			vertices.push_back(read_vec3(data, index));
+			vertices.push_back(read_vec3(line + data_start_index));
 			break;
 
 		case vt:
-			tex_coords.push_back(read_vec2(data, index));
+			tex_coords.push_back(read_vec2(line + data_start_index));
 			break;
 
 		case vn:
-			normals.push_back(glm::normalize(read_vec3(data, index)));
+			normals.push_back(glm::normalize(read_vec3(line + data_start_index)));
 			break;
 
 		case f:
@@ -184,19 +191,19 @@ bool Mesh::load_obj(char* data, size_t size)
 			tex_coord_indices.emplace_back(~0x0u);
 			normal_indices.emplace_back(~0x0u);
 			material_indices.emplace_back(material_names.size() - 1u);
-			read_face(data, index, vertex_indices.back(), tex_coord_indices.back(), normal_indices.back());
+			read_face(line + data_start_index, vertex_indices.back(), tex_coord_indices.back(), normal_indices.back());
 			break;
 
-		case mtllib: 
-			mtl_lib = read_str(data, index);
+		case mtllib:
+			mtl_lib = read_str(line + data_start_index);
 			break;
 
 		case usemtl:
-			material_names.push_back(read_str(data, index));
+			material_names.push_back(read_str(line + data_start_index));
 			break;
 
 		case vp: //na
-		case l:  //na
+		case l: //na
 		case o: //na
 		case g: //na
 		case s: //na
@@ -207,9 +214,9 @@ bool Mesh::load_obj(char* data, size_t size)
 			break;
 		}
 
-		consume_line(data, index);
 		line_number++;
 	}
+
 
 	tex_coords.emplace_back(0.0f, 0.0f);
 	for(uint i = 0; i < tex_coord_indices.size(); ++i)
@@ -251,25 +258,25 @@ bool Mesh::load_obj(char* data, size_t size)
 
 	std::unordered_map<Key, uint, KeyHasher> vertex_tangent_map;
 	tangent_indices.resize(vertex_indices.size(), glm::uvec3(0));
-	for (uint i = 0; i < tangent_indices.size(); ++i)
+	for(uint i = 0; i < tangent_indices.size(); ++i)
 	{
 		glm::uvec3 vi = vertex_indices[i];
 		glm::vec3 edge1 = vertices[vi[1]] - vertices[vi[0]];
 		glm::vec3 edge2 = vertices[vi[2]] - vertices[vi[0]];
-	
+
 		glm::uvec3 ti = tex_coord_indices[i];
 		glm::vec2 delta_tc1 = tex_coords[ti[1]] - tex_coords[ti[0]];
 		glm::vec2 delta_tc2 = tex_coords[ti[2]] - tex_coords[ti[0]];
-	
+
 		float r = 1.0f / (delta_tc1.x * delta_tc2.y - delta_tc1.y * delta_tc2.x);
-		if (std::abs(r) < 100000.0f)
+		if(std::abs(r) < 100000.0f)
 		{
 			glm::vec3 tangent = r * (delta_tc2.y * edge1 - delta_tc1.y * edge2);
-			for (uint j = 0; j < 3; ++j)
+			for(uint j = 0; j < 3; ++j)
 			{
 				uint index;
 				Key key = {vi[j], ti[j], normal_indices[i][j]};
-				if (vertex_tangent_map.find(key) != vertex_tangent_map.end())
+				if(vertex_tangent_map.find(key) != vertex_tangent_map.end())
 				{
 					index = vertex_tangent_map[key];
 					tangents[index] += tangent;
@@ -284,34 +291,14 @@ bool Mesh::load_obj(char* data, size_t size)
 			}
 		}
 	}
-	
+
 	//orthagnalize and normalize tangents
-	for (uint i = 0; i < tangents.size(); ++i)
+	for(uint i = 0; i < tangents.size(); ++i)
 		tangents[i] = glm::normalize(tangents[i]);
-
-	return true;
-}
-
-bool Mesh::load_obj(const char* file_path)
-{
-	printf("Loading: %s\r", file_path);
-
-	std::ifstream is(file_path);
-	if (!is.is_open()) return false;
-	is.seekg(0, std::ios_base::end);
-	std::size_t size = is.tellg();
-	is.seekg(0, std::ios_base::beg);
-
-	std::vector<char> data(size);
-	is.read((char*)&data[0], size);
-	data.push_back('\n');
-	is.close();
-
-	load_obj(data.data(), data.size());
 
 	printf("Loaded: %s \n", file_path);
 	return true;
-};
+}
 
 BuildObject Mesh::get_build_object(uint index)
 {

@@ -11,6 +11,8 @@ inline static float cos_52s(float x)
 //only valid to 5.2 digits and for 0 to 2*PI
 inline static float cos_52(float x)
 {
+	return _mm_cvtss_f32(_mm_cos_ps(_mm_set1_ps(x)));
+
 	//x = (x < 0.0f) ? -x : x; // cos(-x) = cos(x)
 	//x = x % twopi; // Get rid of values > 2* pi
 
@@ -29,8 +31,11 @@ inline static float cos_52(float x)
 //only valid to 5.2 digits and for 0 to 2*PI
 inline static float sin_52(float x)
 {
+	return _mm_cvtss_f32(_mm_sin_ps(_mm_set1_ps(x)));
+
 	x -= PI_F / 2.0f;
 	x = abs(x); // cos(-x) = cos(x)
+
 	return cos_52(x);
 }
 
@@ -89,8 +94,9 @@ inline static glm::vec3 ggx_sample_hemisphere(const glm::vec3& wo, float a, Rand
 	// stretch view
 	glm::vec3 swo = glm::normalize(glm::vec3(wo. x * a, wo.y * a, wo.z));
 
-	// orthonormal basis
-	glm::mat3 basis = gen_arbitrary_basis(swo);
+	// -- Build an orthonormal basis with swo, t1, and t2
+	glm::vec3 t1 = (swo.z < 0.999f) ? glm::normalize(glm::cross(swo, glm::vec3(0.0f, 0.0f, 1.0f))) : glm::vec3(1.0f, 0.0f, 0.0f);
+	glm::vec3 t2 = glm::cross(t1, swo);
 
 	// sample point with polar coordinates (r, phi)
 	float b = 1.0f / (1.0f + swo.z);
@@ -100,7 +106,7 @@ inline static glm::vec3 ggx_sample_hemisphere(const glm::vec3& wo, float a, Rand
 	float p2 = r * sinf(phi) * ((u2 < b) ? 1.0f : swo.z);
 
 	// compute normal
-	glm::vec3 n = p1 * basis[0] + p2 * basis[1] + fast_sqrtf(std::max(0.0f, 1.0f - p1 * p1 - p2 * p2)) * basis[2];
+	glm::vec3 n = p1 * t1 + p2 * t2 + fast_sqrtf(std::max(0.0f, 1.0f - p1 * p1 - p2 * p2)) * swo;
 
 	// unstretch
 	return glm::normalize(glm::vec3(n.x * a, n.y * a, std::max(0.0f, n.z)));
@@ -182,34 +188,35 @@ float Interaction::sample_bsdf(const glm::vec3& wo, uint lambda, RandomNumberGen
 		float a2 = a * a;
 		glm::vec3 wm = tbn * ggx_sample_hemisphere(itbn * wo, a, rng);
 		wi = glm::reflect(-wo, wm);
+		wi = glm::normalize(wi);
 
 		float r0 = glm::mix(0.04f, 0.8f, metalness);
 		float f = f_schlick_r0(wi, wm, r0);
 
-		float factor = glm::mix(f, 1.0f, metalness);
-		if(rng.randf() < factor)
+		float specular_weight = glm::mix(f, 1.0f, metalness);
+		if(rng.randf() < specular_weight)
 		{
 			float d = d_ggx(n, wm, a2);
 			float g1 = g1_smith_masking(n, wi, wo, a2);
 			float g2 = g2_smith_masking_shadowing(n, wi, wo, a2);
 			float pdf_denom = glm::dot(wo, n) * 4.0f * glm::dot(wo, wm);
 
-			pdf = factor * g1 * glm::dot(wo, wm) * d / pdf_denom;
+			pdf = specular_weight * g1 * d / pdf_denom;
 			float throughput = f * g2 / g1;
 
 			if(g1 <= 0.0f || glm::dot(wi, n) <= 0.0f) return 0.0f;
 			float _albedo = glm::dot(glm::mix(glm::vec3(1.0f), albedo, metalness), bias_rgb[lambda]);
-			return _albedo * (1.0f / factor) * throughput;
+			return throughput * _albedo / specular_weight;
 		}
 		else
 		{
-			factor = 1.0f - factor;
+			float diffuse_weight = 1.0f - specular_weight;
 			
 			wi = tbn * rng.cos_sample_hemisphere();
 
 			float _albedo = glm::dot(glm::mix(albedo, glm::vec3(0.0f), metalness), bias_rgb[lambda]);
-			pdf = factor * glm::dot(wi, n) / PI_F;
-			return (1.0 - f) * _albedo / factor;
+			pdf = diffuse_weight * glm::dot(n, wi) / PI_F;
+			return (1.0 - f) * _albedo / diffuse_weight;
 		}
 	}
 
@@ -254,21 +261,20 @@ float Interaction::evaluate_bsdf(const glm::vec3& wo, const glm::vec3& wi, uint 
 	{
 		if(glm::dot(wi, n) <= 0.0f) return 0.0f;
 
+		float a = roughness * roughness;
+		float a2 = a * a;
 		glm::vec3 wm = glm::normalize(wo + wi);
 
 		float r0 = glm::mix(0.04f, 0.8f, metalness);
 		float f = f_schlick_r0(wi, wm, r0);
 
-		float a = roughness * roughness;
-		float a2 = a * a;
-		
 		float out = 0.0f;
 		{
 			float d = d_ggx(n, wm, a2);
 			float g2 = g2_smith_masking_shadowing(n, wi, wo, a2);
-			float denom = 4.0f * glm::dot(wi, n) * glm::dot(wo, n);
+			float denom = glm::dot(wo, n) * 4.0f * glm::dot(wo, wm);
 
-			float throughput = f * g2 * d * glm::dot(n, wi) / denom;
+			float throughput = f * g2 * d / denom;
 			float _albedo = glm::dot(glm::mix(glm::vec3(1.0f), albedo, metalness), bias_rgb[lambda]);
 			out += _albedo * throughput;
 		}

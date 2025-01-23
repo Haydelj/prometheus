@@ -1,10 +1,34 @@
 #include "scene.hpp"
 
+static inline Scene::Sample sample_pdf(const std::vector<float>& cdf, const std::vector<float>& pdf, RandomNumberGenerator& rng)
+{
+	uint start = 0;
+	uint end = cdf.size();
+
+	float rand = rng.randf();
+	while((start + 1) != end)
+	{
+		uint middle = (start + end) / 2;
+		if(rand >= cdf[middle]) start = middle;
+		else                    end   = middle;
+	}
+
+	return {start, pdf[start]};
+}
+
 Scene::Scene(std::string file_path, std::string file_name, std::string texture_path, std::string ev_file_path) : mesh(file_path, file_name), ev_map(texture_path + ev_file_path)
 {
 	if(mesh.mtl_lib != "") load_mtl((file_path + mesh.mtl_lib).c_str(), texture_path);
 
-	gen_packed_bvh_4(*mesh.bvh, packed_nodes);
+	std::vector<BuildObject> build_objects;
+	for(uint i = 0; i < mesh.size(); ++i)
+		build_objects.push_back(mesh.get_build_object(i));
+
+	BVH bvh;
+	bvh.build(build_objects);
+	gen_packed_bvh_4(bvh, packed_nodes);
+
+	mesh.reorder(build_objects);
 
 	volume_materials.resize(16);
 
@@ -15,6 +39,35 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 	volume_materials[0].phase = 1;
 	volume_materials[0].anisotropy = 0.90f;
 
+	float ml_pdf_sum = 0.0f;
+	for(uint i = 0; i < mesh.material_indices.size(); ++i)
+	{
+		if(surface_materials[mesh.material_indices[i]].emission_index) //zero coresponds to zero vector luminance
+		{
+			glm::uvec3 vi = mesh.vertex_indices[i];
+			Triangle tri(mesh.vertices[vi[0]], mesh.vertices[vi[1]], mesh.vertices[vi[2]]);
+
+			float area = tri.area();
+			SurfaceMaterial mat = surface_materials[mesh.material_indices[i]];
+			glm::vec3 emission = textures[mat.emission_index].sample({0.0f, 0.0f}) * texture_multiplyers[mat.emission_index];
+			float intens = glm::dot(glm::vec3(0.299f, 0.587f, 0.114f), emission);
+			float pdf = area * intens;
+
+			ml_cdf.push_back(ml_pdf_sum);
+			ml_pdf.push_back(pdf);
+			ml_pdf_sum += pdf;
+
+			mesh_light_indices.push_back(i);
+		}
+	}
+
+	for(uint i = 0; i < ml_cdf.size(); ++i)
+	{
+		ml_cdf[i] /= ml_pdf_sum;
+		ml_pdf[i] /= ml_pdf_sum;
+		//ml_pdf[i] *= ml_pdf.size(); //this will cancel out once we convert to samples / area
+	}
+
 	float ev_pdf_sum = 0.0f;
 	if(ev_file_path != "")
 	{
@@ -23,7 +76,7 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 			float y = ((i / ev_map.width) + 0.5f) / (float)ev_map.height;
 			float r = std::abs(sin(y * PI_F));
 			glm::vec3 value = *(glm::vec3*)&ev_map.pixels[i];
-			float pdf = glm::dot(glm::vec3(1.0f), value) * r;
+			float pdf = glm::dot(glm::vec3(0.299f, 0.587f, 0.114f), value) * r;
 
 			ev_cdf.push_back(ev_pdf_sum);
 			ev_pdf.push_back(pdf);
@@ -33,20 +86,9 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 		for(uint i = 0; i < ev_cdf.size(); ++i)
 		{
 			ev_cdf[i] /= ev_pdf_sum;
-
 			ev_pdf[i] /= ev_pdf_sum;
 			ev_pdf[i] *= ev_pdf.size();
 		}
-
-		glm::vec3 value(0.0f);
-		RandomNumberGenerator rng;
-		for(uint i = 0; i < 64; ++i)
-		{
-			glm::vec3 temp_value; glm::vec3 wi; float pdf;
-			sample_enviorment_light(rng, temp_value, wi, pdf);
-			value += temp_value / pdf;
-		}
-		printf("value: %f\n", value.x);
 	}
 
 	float lambda_pdf_total = 0.0f;
@@ -63,15 +105,12 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 	for(uint i = 0; i < lambda_cdf.size(); ++i)
 	{
 		lambda_cdf[i] /= lambda_pdf_total;
-
 		lambda_pdf[i] /= lambda_pdf_total;
 		lambda_pdf[i] *= lambda_pdf.size();
 	}
 
 	printf("%f\n", lambda_pdf_total);
 }
-
-
 
 static inline void consume_line(char* data, size_t& index)
 {
@@ -156,7 +195,7 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 	is.close();
 
 	char* data = vec.data();
-	size = vec.size();
+	size = vec.size() - 1;
 
 	//simple hashes for switch statement
 	constexpr uint8_t newmtl = 'n' + 'e';
@@ -189,6 +228,9 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 	size_t line_number = 0;
 	while(index < size)
 	{
+		if(data[index] == '\0')
+			break;
+
 		if(data[index] == '\n')
 		{
 			index++;
@@ -368,125 +410,61 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 	for(uint i = 0; i < mesh.material_indices.size(); ++i)
 		mesh.material_indices[i] = material_reassignment_map[mesh.material_indices[i]];
 
-	ml_area = 0.0f;
-	float ml_pdf_sum = 0.0f;
-	for(uint i = 0; i < mesh.material_indices.size(); ++i)
-	{
-		if(surface_materials[mesh.material_indices[i]].emission_index) //zero coresponds to zero vector luminance
-		{
-			glm::uvec3 vi = mesh.vertex_indices[i];
-			Triangle tri(mesh.vertices[vi[0]], mesh.vertices[vi[1]], mesh.vertices[vi[2]]);
-			
-			float area = tri.area();
-			SurfaceMaterial mat = surface_materials[mesh.material_indices[i]];
-			glm::vec3 emission = textures[mat.emission_index].sample({0.0f, 0.0f}) * texture_multiplyers[mat.emission_index];
-			float intens = glm::dot(glm::vec3(1.0f), emission);
-			float pdf = intens * area;
-			ml_area += area;
-
-			ml_cdf.push_back(ml_pdf_sum);
-			ml_pdf.push_back(pdf);
-			ml_pdf_sum += pdf;
-
-			mesh_light_indices.push_back(i);
-		}
-	}
-
-	for(uint i = 0; i < ml_cdf.size(); ++i)
-	{
-		ml_cdf[i] /= ml_pdf_sum;
-
-		ml_pdf[i] /= ml_pdf_sum;
-		ml_pdf[i] *= ml_pdf.size();
-	}
-
 	printf("Loaded: %s \n", file_path.c_str());
 
 	return true;
 }
 
+
+
 uint Scene::gen_lambda(RandomNumberGenerator& rng, float& pdf)
 {
-	uint start = 0;
-	uint end = lambda_cdf.size();
-	float rand = rng.randf();
-	while ((start + 1) != end)
-	{
-		uint middle = (start + end) / 2;
-		if (rand >= lambda_cdf[middle]) start = middle;
-		else                                end = middle;
-	}
-
-	uint lambda = start + 390;
-	pdf = lambda_pdf[start];
+	Sample sample = sample_pdf(lambda_cdf, lambda_pdf, rng);
+	uint lambda = sample.index + 390;
+	pdf = sample.pdf;
 	return lambda;
 }
 
 void Scene::sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng, Hit& hit, glm::vec3& wi, float& pdf)
 {
-	uint start = 0;
-	uint end = ml_cdf.size();
-
-	if(end == start)
+	if(ml_cdf.size() == 0)
 	{
 		pdf = 0.0f;
 		return;
 	}
-
-	float rand = rng.randf();
-	while((start + 1) != end)
-	{
-		uint middle = (start + end) / 2;
-		if(rand >= ml_cdf[middle]) start = middle;
-		else                               end = middle;
-	}
-
-	hit.id = mesh_light_indices[start];
+	
+	Sample sample = sample_pdf(ml_cdf, ml_pdf, rng);
 	float r = fast_sqrtf(rng.randf());
+	hit.id = mesh_light_indices[sample.index];
 	hit.bc = glm::vec2(1.0f - r, rng.randf() * r);
 
 	glm::uvec3 vi = mesh.vertex_indices[hit.id];
 	Triangle tri(mesh.vertices[vi[0]], mesh.vertices[vi[1]], mesh.vertices[vi[2]]);
-
-	//glm::uvec3 ni = mesh.normal_indices[hit.id];
-	//glm::vec3 n = glm::normalize(mesh.normals[ni[0]] * hit.bc[0] + mesh.normals[ni[1]] * hit.bc[1] + mesh.normals[ni[2]] * (1.0f - hit.bc[0] - hit.bc[1]));
-	
+	glm::vec3 gn = glm::normalize(glm::cross(tri.vrts[1] - tri.vrts[0], tri.vrts[2] - tri.vrts[0]));
 	glm::vec3 spos = tri.vrts[0] * hit.bc[0] + tri.vrts[1] * hit.bc[1] + tri.vrts[2] * (1.0f - hit.bc[0] - hit.bc[1]);
 	glm::vec3 dir = spos - pos;
+	float area = tri.area();
+
 	hit.t = glm::length(dir);
-
-	glm::vec3 gn = glm::normalize(glm::cross(tri.vrts[1] - tri.vrts[0], tri.vrts[2] - tri.vrts[0]));
-	hit.ff = glm::dot(gn, dir) <= 0.0f;
+	hit.ff = (glm::dot(gn, dir) <= 0.0f);
 	if(!hit.ff) gn *= -1.0f;
-
-	uint mi = mesh.material_indices[hit.id];
-	SurfaceMaterial material = surface_materials[mi];
 
 	float r2 = glm::length2(dir);
 	wi = glm::normalize(dir);
-	pdf = ml_pdf[start] * r2 / (glm::dot(gn, -wi) * tri.area());
+	pdf = sample.pdf * r2 / (glm::dot(gn, -wi) * tri.area());
 }
 
  void Scene::sample_enviorment_light(RandomNumberGenerator& rng, glm::vec3& value, glm::vec3& wi, float& pdf)
 {
-	uint start = 0;
-	uint end = ev_cdf.size();
+	 if(ev_cdf.size() == 0)
+	 {
+		 pdf = 0.0f;
+		 return;
+	 }
 
-	if(end == start)
-	{
-		pdf = 0.0f;
-		return;
-	}
+	Sample sample = sample_pdf(ev_cdf, ev_pdf, rng);
 
-	float rand = rng.randf();
-	while((start + 1) != end)
-	{
-		uint middle = (start + end) / 2;
-		if(rand >= ev_cdf[middle]) start = middle;
-		else                             end = middle;
-	}
-
-	glm::vec2 uv(start % ev_map.width, start / ev_map.width);
+	glm::vec2 uv(sample.index % ev_map.width, sample.index / ev_map.width);
 	uv += rng.randv2();
 	glm::vec2 st(uv.x /ev_map.width, uv.y / ev_map.height);
 	glm::vec2 pc(st.x * 2.0f * PI_F, st.y * PI_F);
@@ -495,10 +473,11 @@ void Scene::sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng, 
 	wi.z = sin(pc.y) * sin(pc.x);
 	wi.y = -cos(pc.y);
 
-	pdf = ev_pdf[start] / (4.0f * PI_F);
+	pdf = sample.pdf / (4.0f * PI_F);
 	value = ev_map.sample(st);
 }
 
+ //miss shader
 glm::vec3 Scene::sample_enviornment(const glm::vec3& wi)
 { 
 	if(ev_cdf.size() == 0) return glm::vec3(0.0f);
@@ -533,6 +512,7 @@ inline static float f_schlick_r0(float theta, float r0)
 	return r0 + (1.0f - r0) * powf(1.0f - theta, 5.0f);
 }
 
+//hit shader
 Interaction Scene::gen_interaction(const Ray& ray, const Hit& hit, RandomNumberGenerator& rng)
 {
 	Interaction interaction;

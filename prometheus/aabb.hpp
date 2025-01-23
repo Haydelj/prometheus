@@ -10,11 +10,12 @@ public:
 public:
 	AABB() {}
 
+	static float cost() { return 1.0f; }
+
 	void add(const AABB& other);
 	void add(const glm::vec3& point);
 
 	float surface_area() const;
-	float cost() const { return 1.0f; }
 	glm::vec3 centroid() const { return (min + max) * 0.5f; }
 	uint longest_axis() const;
 };

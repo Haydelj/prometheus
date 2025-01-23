@@ -20,7 +20,7 @@ const uint preview_height = static_cast<uint>((preview_width * aspect_height / a
 
 const float squeeze = 1.0f;
 
-Scene scene("./res/", "s-91x-pegasus.obj", "./res/textures/", "spruit_sunrise_4k.hdr");
+Scene scene("./res/", "porsche964.obj", "./res/textures/", "lilienstein_4k.hdr");
 //Scene scene("./res/", "sponza.obj", "./res/textures/", "kloofendal_38d_partly_cloudy_puresky_4k.hdr");
 Camera camera({preview_width, preview_height}, {aspect_width <= aspect_height ? sensor_size :  sensor_size * aspect_width / aspect_height,  aspect_height <= aspect_width ? sensor_size : sensor_size * aspect_height / aspect_width }, 50.0f, 1.4f, squeeze);
 PathTracer path_tracer(&scene, &camera);
@@ -241,7 +241,8 @@ inline float evaluate_henyey_greenstein_phase(float g, float cos_theta)
 void draw()
 {
 	if(render_state == 0)
-	{		//update camera
+	{	
+		//update camera
 		glm::vec3 camera_direction = glm::normalize(glm::vec3(sin(camera_rotation) * cos(camera_inclination), -sin(camera_inclination), -cos(camera_rotation) * cos(camera_inclination)));
 		glm::vec3 tangent = glm::normalize(glm::cross(camera_direction, up));
 
@@ -284,7 +285,7 @@ void draw()
 		float rays_per_second = static_cast<float>(rays) / seconds;
 		
 		char buffer[2048];
-		sprintf_s(buffer,"%0.0fmm | f%0.2f | %dspp | %0.1fMp | %0.2ffps", camera_focal_length, powf(2.0f, camera_aperature_index * 0.5f), final_samples_per_pixel, static_cast<float>(full_res ? final_size : preview_size) / 1024 / 1024,  1.0f / seconds/*, rays_per_second / 1'000'000.0f*/);
+		sprintf_s(buffer, "%0.0fmm | f%0.2f | %dspp | %0.1fMp | %0.2ffps | MIS: %d", camera_focal_length, powf(2.0f, camera_aperature_index * 0.5f), final_samples_per_pixel, static_cast<float>(full_res ? final_size : preview_size) / 1024 / 1024, 1.0f / seconds, path_tracer.use_nee);
 		glutSetWindowTitle(buffer);
 		printf("\r%s", buffer);
 
@@ -379,7 +380,6 @@ void draw()
 
 		tiles_rendered += updated_tiles.size();
 		updated_tiles.clear();
-
 
 		//auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::high_resolution_clock::now() - frame_start);
 		//float seconds = static_cast<float>(time.count()) / 1000.0f;
@@ -503,9 +503,6 @@ void uninitalize_renderer()
 
 int main(int argc, char* argv[])
 {
-	uint morton = mortonize({1023, 1023});
-	printf("%d\n", morton);
-
 	_CrtSetDbgFlag(~0);
 	{
 		glutInit(&argc, argv);

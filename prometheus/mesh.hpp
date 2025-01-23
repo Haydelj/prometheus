@@ -22,14 +22,11 @@ public:
 	std::vector<std::string> material_names;
 	std::string mtl_lib;
 
-	BVH* bvh;
-
 private:
 	float _area{0.0f};
 
 public:
 	Mesh(std::string file_path, std::string file_name);
-	~Mesh();
 
 	bool load_obj(const char* file_path);
 	bool load_obj(char* data, size_t size);

@@ -37,6 +37,12 @@ public:
 
 	HDRImageTexture ev_map;
 
+	struct Sample
+	{
+		uint index;
+		float pdf;
+	};
+
 private:
 	float ml_area;
 	std::vector<float> ml_cdf;

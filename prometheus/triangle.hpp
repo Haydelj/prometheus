@@ -17,8 +17,9 @@ public:
 		this->vrts[2] = v2;
 	}
 
+	static float cost() {return 4.0f;}
+
 	AABB aabb() const;
-	float cost() const {return 2.0f;}
 	float area() const { return glm::length(glm::cross(vrts[1] - vrts[0], vrts[2] - vrts[0])) / 2.0f; }
 };
 

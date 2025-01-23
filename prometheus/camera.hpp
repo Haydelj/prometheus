@@ -51,4 +51,3 @@ public:
 	void copy_frame_buffer(uint8_t* target);
 	void save_frame_buffer(std::string file_name);
 };
-
