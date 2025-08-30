@@ -50,10 +50,16 @@
     <ClInclude Include="volume.hpp">
       <Filter>rendering</Filter>
     </ClInclude>
+    <ClInclude Include="color.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="intersect-opt2.hpp">
+      <Filter>rendering</Filter>
+    </ClInclude>
     <ClInclude Include="intersect-opt0.hpp">
       <Filter>rendering</Filter>
     </ClInclude>
-    <ClInclude Include="color.hpp">
+    <ClInclude Include="intersect-opt1.hpp">
       <Filter>rendering</Filter>
     </ClInclude>
   </ItemGroup>
@@ -63,9 +69,6 @@
       <Filter>rendering</Filter>
     </ClCompile>
     <ClCompile Include="aabb.cpp">
-      <Filter>rendering</Filter>
-    </ClCompile>
-    <ClCompile Include="bvh.cpp">
       <Filter>rendering</Filter>
     </ClCompile>
     <ClCompile Include="mesh.cpp">

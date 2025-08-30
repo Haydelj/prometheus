@@ -6,22 +6,24 @@
 #include "interaction.hpp"
 #include "ray.hpp"
 #include "volume.hpp"
-#include "intersect-opt0.hpp"
+#include "intersect-opt2.hpp"
 
 struct SurfaceMaterial
 {
+	uint model{LAMBERTIAN};
 	uint normal_index{0};
 	uint albedo_index{0};
 	uint roughness_index{0};
 	uint metalness_index{0};
-	uint emission_index{0};
+	float ior{1.5f};
+	float emmission{0.0f};
 };
 
 struct VolumeMaterial
 {
-	uint phase;
-	glm::vec3 albedo;
+	uint model{RAYLEIGH};
 	float anisotropy;
+	glm::vec3 albedo;
 };
 
 class Scene
@@ -29,13 +31,12 @@ class Scene
 public:
 	Mesh mesh;
 	Volume volume;
-	std::vector<float> texture_multiplyers;
-	std::vector<Texture> textures;
+	std::vector<LDRTexture> textures;
 	std::vector<SurfaceMaterial> surface_materials;
 	std::vector<VolumeMaterial> volume_materials;
-	std::vector<PackedBVHNode> packed_nodes;
+	std::vector<CompressedWideBVH::Node> nodes;
 
-	HDRImageTexture ev_map;
+	HDRTexture ev_map;
 
 	struct Sample
 	{

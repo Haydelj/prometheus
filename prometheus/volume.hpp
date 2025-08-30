@@ -4,39 +4,35 @@
 #include "ray.hpp"
 #include "random-number-generator.hpp"
 
-static inline float density_function(uint lambda)
-{
-#if 0
-	//float d = 0.0f;
-	//if (glm::length(p) < 0.5f) d = 1.0f;
-	float l2 = lambda * lambda;
-	float l4 = l2 * l2;
-	const float sacle = powf(390.0f, 4.0f);
-	return glm::clamp((sacle) / (l4), 0.0f, 1.0f) * 0.01f;
-#else
-	return 0.2f;
-#endif
-}
 
 class Volume
 {
 public:
-	float density_multipier;
+	float density;
 	uint id;
 	//float (*density)(uint) { default_density };
 
 	float compute_attenuation(float t, uint lambda)
 	{
-		float density = density_function(lambda) * density_multipier;
-		return std::exp(-t * density);
+		float d = density_function(lambda) * density;
+		return std::exp(-t * d);
 	}
+
+	static float density_function(uint lambda)
+	{
+		float l2 = lambda * lambda;
+		const float sacle = powf(390.0f, 4.0f);
+		return sacle / (l2 * l2);
+	}
+
 
 	bool intersect(const Ray& ray, uint lambda, Hit& hit, RandomNumberGenerator& rng)
 	{
-		float density = density_function(lambda) * density_multipier;
-		if (density == 0.0f) return false;
+		float d = density_function(lambda) * density;
+		//float d = density;
+		if (d == 0.0f) return false;
 #if 1
-		float t_volume = -std::logf(rng.randf()) / density;
+		float t_volume = -std::logf(rng.randf()) / d;
 		if (t_volume > hit.t) return false;
 
 		hit.t = t_volume;

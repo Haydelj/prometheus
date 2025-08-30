@@ -299,18 +299,17 @@ bool Mesh::load_obj(const char* file_path)
 	printf("Loaded: %s \n", file_path);
 	return true;
 }
-
-BuildObject Mesh::get_build_object(uint index)
+BVH2::BuildObject Mesh::get_build_object(uint index)
 {
 	Triangle triangle({ vertices[vertex_indices[index][0]], vertices[vertex_indices[index][1]], vertices[vertex_indices[index][2]] });
-	BuildObject build_object;
+	BVH2::BuildObject build_object;
 	build_object.aabb = triangle.aabb();
 	build_object.cost = triangle.cost();
 	build_object.index = index;
 	return build_object;
 }
 
-void Mesh::reorder(std::vector<BuildObject>& ordered_build_objects)
+void Mesh::reorder(std::vector<BVH2::BuildObject>& ordered_build_objects)
 {
 	assert(ordered_build_objects.size() == vertex_indices.size());
 	std::vector<glm::uvec3> tmp_vrt_inds(vertex_indices);

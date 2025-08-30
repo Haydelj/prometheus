@@ -39,50 +39,41 @@ inline static float sin_52(float x)
 	return cos_52(x);
 }
 
+inline static float f_r0(float ior_o, float ior_i)
+{
+	float sqrt_r0 = (ior_i - ior_o) / (ior_i + ior_o);
+	return sqrt_r0 * sqrt_r0;
+}
+
 //shlick fresnel term
-inline static float f_schlick_r0(const glm::vec3& wi, const glm::vec3& wm, float r0)
+inline static float f_schlick(const glm::vec3& wi, const glm::vec3& wm, float r0)
 {
 	float theta = glm::dot(wi, wm);
 	return r0 + (1.0f - r0) * powf(1.0f - theta, 5.0f);
 }
 
-inline static float f_schlick_ior(const glm::vec3& wi, const glm::vec3& wm, float ior0, float ior1)
-{
-	float r0 = (ior0 - ior1) / (ior0 + ior1);
-	r0 = r0 * r0;
-	return f_schlick_r0(wi, wm, r0);
-}
-
 //ggx normal distribution
-inline static float d_ggx(const glm::vec3& n, const glm::vec3& h, float a2)
+inline static float d_ggx(const glm::vec3& n, const glm::vec3& wm, float a)
 {
-	float ndoth = dot(n, h);
-	float d = (ndoth * ndoth) * (a2 - 1.0f) + 1.0f;
-	//return a2 / (PI_F * d * d + 1.0e-7f);
+	float a2 = a * a;
+	float ndoth = dot(n, wm);
+	float d = ndoth * ndoth * (a2 - 1.0f) + 1.0f;
 	return a2 / (PI_F * d * d);
 }
 
 //smith ggx masking function
-float g1_smith_masking(const glm::vec3& n, const glm::vec3& wi, const glm::vec3& wo, float a2)
+float g1_smith_ggx(const glm::vec3& n, const glm::vec3& w, float a)
 {
-	float ndotl = glm::dot(n, wi);
-	float ndotv = glm::dot(n, wo);
-
-	float denom_c = fast_sqrtf(a2 + (1.0f - a2) * ndotv * ndotv) + ndotv;
-
-	return 2.0f * ndotv / denom_c;
+	float a2 = a * a;
+	float ndotw = abs(glm::dot(n, w));
+	float denom = fast_sqrtf(a2 + (1.0f - a2) * ndotw * ndotw) + ndotw;
+	return 2.0f * ndotw / denom;
 }
 
 //smith ggx masking shadowing function
-inline static float g2_smith_masking_shadowing(const glm::vec3& n, const glm::vec3& wi, const glm::vec3& wo, float a2)
+inline static float g2_smith_ggx(const glm::vec3& n, const glm::vec3& wi, const glm::vec3& wo, float a)
 {
-	float ndotl = glm::dot(n, wi);
-	float ndotv = glm::dot(n, wo);
-
-	float denom_a = ndotv * fast_sqrtf(a2 + (1.0f - a2) * ndotl * ndotl);
-	float denom_b = ndotl * fast_sqrtf(a2 + (1.0f - a2) * ndotv * ndotv);
-
-	return 2.0f * ndotl * ndotv / (denom_a + denom_b);
+	return g1_smith_ggx(n, wi, a) * g1_smith_ggx(n, wo, a);
 }
 
 inline static glm::vec3 ggx_sample_hemisphere(const glm::vec3& wo, float a, RandomNumberGenerator& rng)
@@ -173,51 +164,83 @@ float Interaction::sample_bsdf(const glm::vec3& wo, uint lambda, RandomNumberGen
 	case LAMBERTIAN:
 	{
 		glm::mat3 tbn = gen_arbitrary_basis(n);
-
+		float diffuse_albedo = glm::dot(albedo, bias_rgb[lambda]);
 		wi = tbn * rng.cos_sample_hemisphere();
 		pdf = glm::dot(wi, n) / PI_F;
-		return glm::dot(albedo, bias_rgb[lambda]);
+		return diffuse_albedo;
 	}
 
-	case GGX:
+	case MICROFACET:
 	{
 		glm::mat3 tbn = gen_arbitrary_basis(n);
 		glm::mat3 itbn = glm::transpose(tbn);
 
 		float a = roughness * roughness;
-		float a2 = a * a;
+		float diffuse_albedo = glm::dot(albedo, bias_rgb[lambda]);
+		float r0 = f_r0(ior_o, ior_i);
+		r0 = glm::mix(r0, diffuse_albedo, metalness);
+		diffuse_albedo *= (1.0f - metalness);
+
 		glm::vec3 wm = tbn * ggx_sample_hemisphere(itbn * wo, a, rng);
-		wi = glm::reflect(-wo, wm);
-		wi = glm::normalize(wi);
-
-		float r0 = glm::mix(0.04f, 0.8f, metalness);
-		float f = f_schlick_r0(wi, wm, r0);
-
-		float specular_weight = glm::mix(f, 1.0f, metalness);
-		if(rng.randf() < specular_weight)
+		float f = f_schlick(wo, wm, r0);
+		if(rng.randf() < f)
 		{
-			float d = d_ggx(n, wm, a2);
-			float g1 = g1_smith_masking(n, wi, wo, a2);
-			float g2 = g2_smith_masking_shadowing(n, wi, wo, a2);
-			float pdf_denom = glm::dot(wo, n) * 4.0f * glm::dot(wo, wm);
+			wi = glm::reflect(-wo, wm);
+			float g1o = g1_smith_ggx(n, wo, a);
+			float g1i = g1_smith_ggx(n, wi, a);
+			float g2 = g1i * g1o;
+			float d = d_ggx(n, wm, a);
 
-			pdf = specular_weight * g1 * d / pdf_denom;
-			float throughput = f * g2 / g1;
-
-			if(g1 <= 0.0f || glm::dot(wi, n) <= 0.0f) return 0.0f;
-			float _albedo = glm::dot(glm::mix(glm::vec3(1.0f), albedo, metalness), bias_rgb[lambda]);
-			return throughput * _albedo / specular_weight;
+			float attenuation = g1i;
+			pdf = f * g1o * d / (4.0f * glm::dot(wo, n));
+			return attenuation;
 		}
 		else
 		{
-			float diffuse_weight = 1.0f - specular_weight;
-			
 			wi = tbn * rng.cos_sample_hemisphere();
-
-			float _albedo = glm::dot(glm::mix(albedo, glm::vec3(0.0f), metalness), bias_rgb[lambda]);
-			pdf = diffuse_weight * glm::dot(n, wi) / PI_F;
-			return (1.0 - f) * _albedo / diffuse_weight;
+			pdf = (1.0 - f) * glm::dot(wi, n) / PI_F;
+			return diffuse_albedo;
 		}
+		return 0.0f;
+	}
+
+	case MICROFACET_VOLUME:
+	{
+		glm::mat3 tbn = gen_arbitrary_basis(n);
+		glm::mat3 itbn = glm::transpose(tbn);
+
+		float a = roughness * roughness;
+		float r0 = f_r0(ior_o, ior_i);
+		float eta = ior_o / ior_i;
+		glm::vec3 wm = tbn * ggx_sample_hemisphere(itbn * wo, a, rng);
+
+		float f = f_schlick(wo, wm, r0);
+		float g1o = g1_smith_ggx(n, wo, a);
+		float d = d_ggx(n, wm, a);
+		glm::vec3 wi_r = glm::reflect(-wo, wm);
+		glm::vec3 wi_t = glm::refract(-wo, wm, eta);
+
+		if(glm::dot(wi_t, n) >= 0.0f || rng.randf() < f)
+		{
+			wi = wi_r;
+			float g1i = g1_smith_ggx(n, wi, a);
+			float attenuation = g1i;
+
+			pdf = f * g1o * d / (4.0f * glm::dot(wo, n));
+			return attenuation;
+		}
+		else
+		{
+			wi = wi_t;
+			float g1i = g1_smith_ggx(n, wi, a);
+			float sqrt_denom = ior_i * abs(glm::dot(wi, wm)) + ior_o * glm::dot(wo, wm);
+			float attenuation = 4.0f * abs(glm::dot(wi, wm) * glm::dot(wo, wm) / glm::dot(wi, n)) * eta * eta * g1i / (sqrt_denom * sqrt_denom);
+			//attenuation *= exp(-depth);
+
+			pdf = (1.0f - f) * g1o * d / (4.0f * glm::dot(wo, n));
+			return attenuation;
+		}
+		return 0.0f;
 	}
 
 	case RAYLEIGH:
@@ -252,40 +275,43 @@ float Interaction::evaluate_bsdf(const glm::vec3& wo, const glm::vec3& wi, uint 
 	case LAMBERTIAN:
 	{
 		if(glm::dot(wi, n) <= 0.0f) return 0.0f;
-
-		float throughput = glm::dot(wi, n) / PI_F;
-		return throughput * glm::dot(albedo, bias_rgb[lambda]);
+		float diffuse_albedo = glm::dot(albedo, bias_rgb[lambda]);
+		float attenuation = glm::dot(wi, n) / PI_F;
+		return attenuation * diffuse_albedo;
 	}
 
-	case GGX:
+	case MICROFACET:
 	{
 		if(glm::dot(wi, n) <= 0.0f) return 0.0f;
 
 		float a = roughness * roughness;
-		float a2 = a * a;
+		float diffuse_albedo = glm::dot(albedo, bias_rgb[lambda]);
+		float r0 = f_r0(ior_o, ior_i);
+		r0 = glm::mix(r0, diffuse_albedo, metalness);
+		diffuse_albedo *= (1.0f - metalness);
+
 		glm::vec3 wm = glm::normalize(wo + wi);
+		float f = f_schlick(wo, wm, r0);
+		float g2 = g2_smith_ggx(n, wi, wo, a);
+		float d = d_ggx(n, wm, a);
+		float specular_attenuation = f * g2 * d / (4.0f * glm::dot(wi, n) * glm::dot(wo, n));
+		float diffuse_attenuation = (1.0f - f) / PI_F;
 
-		float r0 = glm::mix(0.04f, 0.8f, metalness);
-		float f = f_schlick_r0(wi, wm, r0);
+		return glm::dot(n, wi) * (diffuse_attenuation * diffuse_albedo + specular_attenuation);
+	}
+	case MICROFACET_VOLUME:
+	{
+		if(glm::dot(wi, n) <= 0.0f) return 0.0f;
 
-		float out = 0.0f;
-		{
-			float d = d_ggx(n, wm, a2);
-			float g2 = g2_smith_masking_shadowing(n, wi, wo, a2);
-			float denom = glm::dot(wo, n) * 4.0f * glm::dot(wo, wm);
+		float a = roughness * roughness;
+		float r0 = f_r0(ior_o, ior_i);
 
-			float throughput = f * g2 * d / denom;
-			float _albedo = glm::dot(glm::mix(glm::vec3(1.0f), albedo, metalness), bias_rgb[lambda]);
-			out += _albedo * throughput;
-		}
-
-		if(metalness < 1.0f)
-		{
-			float throughput = (1.0f - f) * glm::dot(n, wi) / PI_F;
-			float _albedo = glm::dot(glm::mix(albedo, glm::vec3(0.0f), metalness), bias_rgb[lambda]);
-			out += _albedo * throughput;
-		}
-		return out;
+		glm::vec3 wm = glm::normalize(wo + wi);
+		float f = f_schlick(wo, wm, r0);
+		float g2 = g2_smith_ggx(n, wi, wo, a);
+		float d = d_ggx(n, wm, a);
+		float specular_attenuation = f * g2 * d / (4.0f * glm::dot(wi, n) * glm::dot(wo, n));
+		return specular_attenuation;
 	}
 
 	case RAYLEIGH:

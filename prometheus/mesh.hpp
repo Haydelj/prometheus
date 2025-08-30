@@ -33,6 +33,6 @@ public:
 	void build_bvh();
 
 	uint size() { return static_cast<uint>(vertex_indices.size()); }
-	void reorder(std::vector<BuildObject>& ordered_build_objects);
-	BuildObject get_build_object(uint index);
+	void reorder(std::vector<BVH2::BuildObject>& ordered_build_objects);
+	BVH2::BuildObject get_build_object(uint index);
 };

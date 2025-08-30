@@ -124,19 +124,19 @@ struct alignas(64) PackedBVHNode
 	float max_y[4];
 	float min_z[4];
 	float max_z[4];
-	BVH::NodeData data[4];
+	BVH2::Node::Data data[4];
 };
 
-inline void gen_packed_bvh_4(const BVH& bvh, std::vector<PackedBVHNode>& packed_nodes)
+inline void gen_packed_bvh_4(const BVH2& bvh, std::vector<PackedBVHNode>& packed_nodes)
 {
 	size_t num_packed_nodes = 0;
 	struct NodeSet
 	{
-		BVH::NodeData data;
+		BVH2::Node::Data data;
 		uint32_t      index;
 
 		NodeSet() = default;
-		NodeSet(BVH::NodeData data, uint32_t index) : data(data), index(index) {};
+		NodeSet(BVH2::Node::Data data, uint32_t index) : data(data), index(index) {};
 	};
 
 	packed_nodes.clear();
@@ -160,17 +160,17 @@ inline void gen_packed_bvh_4(const BVH& bvh, std::vector<PackedBVHNode>& packed_
 			current_packed_node.max_y[i] = 0.0f;
 			current_packed_node.min_z[i] = 0.0f;
 			current_packed_node.max_z[i] = 0.0f;
-			current_packed_node.data[i].fst_chld_ind = ~0u;
-			current_packed_node.data[i].lst_chld_ofst = 0u;
+			current_packed_node.data[i].child_index = ~0u;
+			current_packed_node.data[i].num_prims = 0u;
 			current_packed_node.data[i].is_leaf = 1;
 		}
 
-		for(uint i = 0; i <= current_set.data.lst_chld_ofst; ++i)
+		for(uint i = 0; i <= current_set.data.child_index; ++i)
 		{
 			PackedBVHNode& current_packed_node = packed_nodes[current_set.index];
 
-			uint index = current_set.data.fst_chld_ind + i;
-			BVH::Node node = bvh.nodes[index];
+			uint index = current_set.data.child_index + i;
+			BVH2::Node node = bvh.nodes[index];
 
 			current_packed_node.min_x[i] = node.aabb.min.x;
 			current_packed_node.max_x[i] = node.aabb.max.x;
@@ -183,7 +183,7 @@ inline void gen_packed_bvh_4(const BVH& bvh, std::vector<PackedBVHNode>& packed_
 			if(!node.data.is_leaf)
 			{
 				stack.emplace_back(node.data, packed_nodes.size());
-				current_packed_node.data[i].fst_chld_ind = packed_nodes.size();
+				current_packed_node.data[i].child_index = packed_nodes.size();
 				packed_nodes.emplace_back();
 			}
 		}
@@ -221,33 +221,6 @@ inline void __intersect(const glm::vec3& ood, const glm::vec3& rcpd, float t_min
 }
 #endif
 
-inline bool __intersect(const Ray& ray, const Mesh& mesh, uint index, Hit& hit)
-{
-	glm::uvec3 inds = mesh.vertex_indices[index];
-	Triangle tri(mesh.vertices[inds[0]], mesh.vertices[inds[1]], mesh.vertices[inds[2]]);
-
-	//Rays/s: 1.38376e+07
-	glm::vec3 bc;
-	bc[0] = glm::dot(glm::cross(tri.vrts[2] - tri.vrts[1], tri.vrts[1] - ray.o), ray.d);
-	bc[1] = glm::dot(glm::cross(tri.vrts[0] - tri.vrts[2], tri.vrts[2] - ray.o), ray.d);
-	bc[2] = glm::dot(glm::cross(tri.vrts[1] - tri.vrts[0], tri.vrts[0] - ray.o), ray.d);
-
-	glm::vec3 gn = glm::cross(tri.vrts[1] - tri.vrts[0], tri.vrts[2] - tri.vrts[0]);
-	float gn_dot_d = glm::dot(gn, ray.d);
-
-	if (gn_dot_d > 0.0f) bc = -bc;
-	if (bc[0] < 0.0f || bc[1] < 0.0f || bc[2] < 0.0f) return false;
-
-	float t = glm::dot(gn, tri.vrts[0] - ray.o) / gn_dot_d;
-	if (t < ray.t_min || t > hit.t || isnan(t)) return false;
-
-	hit.t = t;
-	hit.bc = glm::vec2(bc) / (bc[0] + bc[1] + bc[2]);
-	hit.id = index;
-	hit.ff = gn_dot_d <= 0.0f;
-	return true;
-}
-
 inline bool __intersect(const Ray& ray, const std::vector<PackedBVHNode>& packed_nodes, const Mesh& mesh, Hit& hit)
 {
 	struct NodeStackEntry
@@ -256,19 +229,18 @@ inline bool __intersect(const Ray& ray, const std::vector<PackedBVHNode>& packed
 		{
 			struct
 			{
-				float         hit_t;
-				BVH::NodeData node_data;
+				float            hit_t;
+				BVH2::Node::Data node_data;
 			};
 			uint64_t _u64;
 		};
 		bool operator <(const NodeStackEntry& other) const { return hit_t < other.hit_t; }
 	};
 
-	uint node_stack_size = 1u; NodeStackEntry node_stack[3 * 128];
+	uint node_stack_size = 1u; NodeStackEntry node_stack[32 * 3];
 	node_stack[0].hit_t = ray.t_min;
-	node_stack[0].node_data.fst_chld_ind = 0;
-	node_stack[0].node_data.lst_chld_ofst = 3;
 	node_stack[0].node_data.is_leaf = 0;
+	node_stack[0].node_data.child_index = 0;
 
 	glm::vec3 rcpd = 1.0f / ray.d;
 	glm::vec3 ood = ray.o / ray.d;
@@ -280,19 +252,32 @@ inline bool __intersect(const Ray& ray, const std::vector<PackedBVHNode>& packed
 		if (current_entry.hit_t >= hit.t) return is_hit;
 		if(current_entry.node_data.is_leaf)
 		{
-			for(uint i = 0; i <= current_entry.node_data.lst_chld_ofst; ++i)
-				is_hit |= __intersect(ray, mesh, current_entry.node_data.fst_chld_ind + i, hit);
+			for(uint i = 0; i <= current_entry.node_data.child_index; ++i)
+			{
+				uint tri_id = current_entry.node_data.child_index + i;
+				Triangle tri(
+					mesh.vertices[mesh.vertex_indices[tri_id][0]],
+					mesh.vertices[mesh.vertex_indices[tri_id][1]],
+					mesh.vertices[mesh.vertex_indices[tri_id][2]]);
+
+				if(__intersect(ray, tri, hit))
+				{
+					is_hit = true;
+					hit.id = tri_id;
+				}
+			}
 		}
 		else
 		{
-			const PackedBVHNode& packed_node = packed_nodes[current_entry.node_data.fst_chld_ind];
+			uint insert_depth = node_stack_size;
+			const PackedBVHNode& packed_node = packed_nodes[current_entry.node_data.child_index];
 			float t[4]; __intersect(ood, rcpd, ray.t_min, ray.t_max, packed_node, t);
-			for (uint i = 0; i <= current_entry.node_data.lst_chld_ofst; ++i)
+			for (uint i = 0; i <= current_entry.node_data.num_prims; ++i)
 			{
 				if (t[i] < hit.t)
 				{
 					uint j = node_stack_size++;
-					for (; j > 0; --j)
+					for (; j > insert_depth; --j)
 					{
 						if (node_stack[j - 1].hit_t > t[i]) break;
 						node_stack[j]._u64 = node_stack[j - 1]._u64;

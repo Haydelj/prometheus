@@ -15,4 +15,7 @@ struct Hit
 	glm::vec2 bc;
 	uint  id : 31;
 	uint  ff : 1;
+
+	//debug
+	uint steps;
 };

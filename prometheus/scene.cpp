@@ -20,38 +20,41 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 {
 	if(mesh.mtl_lib != "") load_mtl((file_path + mesh.mtl_lib).c_str(), texture_path);
 
-	std::vector<BuildObject> build_objects;
+	std::vector<BVH2::BuildObject> build_objects;
 	for(uint i = 0; i < mesh.size(); ++i)
 		build_objects.push_back(mesh.get_build_object(i));
 
-	BVH bvh;
-	bvh.build(build_objects);
-	gen_packed_bvh_4(bvh, packed_nodes);
-
+	BVH2 bvh("bvh.cache", build_objects, 2);
+	WideBVH wbvh(bvh, build_objects);
 	mesh.reorder(build_objects);
+
+	CompressedWideBVH cwbvh(wbvh, mesh);
+	nodes = cwbvh.nodes;
 
 	volume_materials.resize(16);
 
-	volume.density_multipier = 0.0f;
+	volume.density = 0.05;
 	volume.id = 0x0ffffff0 + 0;
 
-	volume_materials[0].albedo = glm::vec3(0.9f);
-	volume_materials[0].phase = 1;
-	volume_materials[0].anisotropy = 0.90f;
+	volume_materials[0].model = RAYLEIGH;
+	volume_materials[0].anisotropy = 0.95f;
+	volume_materials[0].albedo = glm::vec3(1.0f);
 
 	float ml_pdf_sum = 0.0f;
+	ml_area = 0.0f;
 	for(uint i = 0; i < mesh.material_indices.size(); ++i)
 	{
-		if(surface_materials[mesh.material_indices[i]].emission_index) //zero coresponds to zero vector luminance
+		if(surface_materials[mesh.material_indices[i]].model == EMISIVE) //zero coresponds to zero vector luminance
 		{
 			glm::uvec3 vi = mesh.vertex_indices[i];
 			Triangle tri(mesh.vertices[vi[0]], mesh.vertices[vi[1]], mesh.vertices[vi[2]]);
 
 			float area = tri.area();
 			SurfaceMaterial mat = surface_materials[mesh.material_indices[i]];
-			glm::vec3 emission = textures[mat.emission_index].sample({0.0f, 0.0f}) * texture_multiplyers[mat.emission_index];
+			glm::vec3 emission = textures[mat.albedo_index].sample({0.0f, 0.0f}) * mat.emmission;
 			float intens = glm::dot(glm::vec3(0.299f, 0.587f, 0.114f), emission);
 			float pdf = area * intens;
+			ml_area += area;
 
 			ml_cdf.push_back(ml_pdf_sum);
 			ml_pdf.push_back(pdf);
@@ -71,11 +74,11 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 	float ev_pdf_sum = 0.0f;
 	if(ev_file_path != "")
 	{
-		for(uint i = 0; i < ev_map.width * ev_map.height; ++i)
+		for(uint i = 0; i < ev_map._width * ev_map._height; ++i)
 		{
-			float y = ((i / ev_map.width) + 0.5f) / (float)ev_map.height;
+			float y = ((i / ev_map._width) + 0.5f) / (float)ev_map._height;
 			float r = std::abs(sin(y * PI_F));
-			glm::vec3 value = *(glm::vec3*)&ev_map.pixels[i];
+			glm::vec3 value = *(glm::vec3*)&ev_map._pixels[i];
 			float pdf = glm::dot(glm::vec3(0.299f, 0.587f, 0.114f), value) * r;
 
 			ev_cdf.push_back(ev_pdf_sum);
@@ -92,11 +95,12 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 	}
 
 	float lambda_pdf_total = 0.0f;
+	//glm::vec3 t = lrgb_to_xyz(glm::vec3(0.299, 0.587, 0.114));
 	for(uint i = 0; i < 391; ++i)
 	{
 		uint lambda = i + 390;
-
-		float pdf = d65[lambda];// *glm::dot(glm::vec3(1.0f, 1.0f, 1.0f), cie_xyz_bar[lambda]);
+		float pdf = d65[lambda];
+		//float pdf = 1.0f;
 		lambda_cdf.push_back(lambda_pdf_total);
 		lambda_pdf.push_back(pdf);
 		lambda_pdf_total += pdf;
@@ -146,6 +150,20 @@ static inline uint read_uint(char* data, size_t& index)
 	char c = data[index];
 	data[index] = '\0';
 	v = std::atoi(&data[start]);
+	data[index] = c;
+
+	return v;
+}
+
+static inline float read_float(char* data, size_t& index)
+{
+	float v;
+
+	uint start = index;
+	while(data[index] != ' ' && data[index] != '\n') index++;
+	char c = data[index];
+	data[index] = '\0';
+	v = std::atof(&data[start]);
 	data[index] = c;
 
 	return v;
@@ -217,12 +235,10 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 	std::unordered_map<std::string, uint> material_index_map;
 
 	texture_index_map[to_string(glm::vec3(0.0f))] = 0;
-	textures.push_back(Texture(glm::vec3(0.0f)));
-	texture_multiplyers.push_back(1.0f);
+	textures.push_back(LDRTexture(glm::vec3(0.0f)));
 
 	texture_index_map[to_string(glm::vec3(1.0f))] = 1;
-	textures.push_back(Texture(glm::vec3(1.0f)));
-	texture_multiplyers.push_back(1.0f);
+	textures.push_back(LDRTexture(glm::vec3(1.0f)));
 
 	size_t index = 0;
 	size_t line_number = 0;
@@ -291,25 +307,46 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 		case Ke:
 		{
 			glm::vec3 v = read_vec(data, index);
-			std::string str = to_string(v);
+			float maxv = glm::max(glm::max(v[0], v[1]), v[2]);
+			if(maxv == 0.0f) break;
 
-			float intensity = std::max(std::max(v[0], v[1]), v[2]);
-			if(intensity != 0.0f) v /= intensity;
+			v /= maxv;
+			surface_materials.back().emmission = maxv;
+
+			std::string str = to_string(v);
 			if(texture_index_map.find(str) == texture_index_map.end())
 			{
 				texture_index_map[str] = textures.size();
 				textures.emplace_back(v);
-				texture_multiplyers.resize(textures.size(), 1.0f);
-				texture_multiplyers.back() = intensity;
 			}
-			surface_materials.back().emission_index = texture_index_map[str];
+			surface_materials.back().albedo_index = texture_index_map[str];
+			surface_materials.back().model = EMISIVE;
 			break;
 		}
 
 		case illum: //na
 		{
 			uint model = read_uint(data, index);
-			if(model == 3) surface_materials.back().metalness_index = 1;
+			if(surface_materials.back().model == EMISIVE) break;
+			switch(model)
+			{
+			case 1:
+				surface_materials.back().model = LAMBERTIAN;
+				break;
+			case 2: //dielectric
+				surface_materials.back().model = MICROFACET;
+				surface_materials.back().metalness_index = 0;
+				break;
+			case 3: //metalic
+				surface_materials.back().model = MICROFACET;
+				surface_materials.back().metalness_index = 1;
+				break;
+			case 4: //transparent
+				surface_materials.back().model = MICROFACET_VOLUME;
+				break;
+			default:
+				surface_materials.back().model = LAMBERTIAN;
+			}
 			break;
 		}
 
@@ -386,6 +423,8 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 		case Ks: //na
 		case Ka: //na
 		case Ni: //na
+			surface_materials.back().ior = read_float(data, index);
+			break;
 		case d:  //na
 			break;
 
@@ -451,7 +490,7 @@ void Scene::sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng, 
 
 	float r2 = glm::length2(dir);
 	wi = glm::normalize(dir);
-	pdf = sample.pdf * r2 / (glm::dot(gn, -wi) * tri.area());
+	pdf = sample.pdf * r2 / (abs(glm::dot(gn, -wi)) * area);
 }
 
  void Scene::sample_enviorment_light(RandomNumberGenerator& rng, glm::vec3& value, glm::vec3& wi, float& pdf)
@@ -464,9 +503,9 @@ void Scene::sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng, 
 
 	Sample sample = sample_pdf(ev_cdf, ev_pdf, rng);
 
-	glm::vec2 uv(sample.index % ev_map.width, sample.index / ev_map.width);
+	glm::vec2 uv(sample.index % ev_map._width, sample.index / ev_map._width);
 	uv += rng.randv2();
-	glm::vec2 st(uv.x /ev_map.width, uv.y / ev_map.height);
+	glm::vec2 st(uv.x /ev_map._width, uv.y / ev_map._height);
 	glm::vec2 pc(st.x * 2.0f * PI_F, st.y * PI_F);
 
 	wi.x = sin(pc.y) * cos(pc.x);
@@ -542,30 +581,51 @@ Interaction Scene::gen_interaction(const Ray& ray, const Hit& hit, RandomNumberG
 		if(!hit.ff) interaction.n = -interaction.n;
 		fix_normal(ray.d, interaction.n);
 
-		if(material.emission_index)
+		interaction.type = material.model;
+		if(interaction.type == EMISIVE)
 		{
 			//is emmisive 
-			interaction.type = EMISIVE;
-			interaction.albedo = textures[material.emission_index].sample(uv) * texture_multiplyers[material.emission_index];
-			return interaction;
+			interaction.albedo = textures[material.albedo_index].sample(uv) * material.emmission;
 		}
-
-		interaction.type = GGX;
-		interaction.albedo = textures[material.albedo_index].sample(uv);
-		interaction.roughness = textures[material.roughness_index].sample(uv)[0];
-		interaction.metalness = textures[material.metalness_index].sample(uv)[0];
-	}
-	else
-	{
-		VolumeMaterial material = volume_materials[hit.id - 0x0ffffff0];
-		if(material.phase == 0)
+		else if(interaction.type == MICROFACET)
 		{
-			interaction.type = RAYLEIGH;
-			interaction.albedo = material.albedo;
+			interaction.albedo = textures[material.albedo_index].sample(uv);
+			interaction.roughness = textures[material.roughness_index].sample(uv)[0];
+			interaction.metalness = textures[material.metalness_index].sample(uv)[0];
+			interaction.ior_o = 1.0f;
+			interaction.ior_i = material.ior;
+			if(!hit.ff) std::swap(interaction.ior_o, interaction.ior_i);
+		}
+		else if(interaction.type == MICROFACET_VOLUME)
+		{
+			interaction.albedo = glm::vec3(1.0f);
+			interaction.roughness = textures[material.roughness_index].sample(uv)[0];
+			interaction.metalness = 0.0f;
+			interaction.ior_o = 1.0f;
+			interaction.ior_i = material.ior;
+			interaction.depth = 0.0f;
+			if(!hit.ff)
+			{
+				interaction.depth = hit.t;
+				std::swap(interaction.ior_o, interaction.ior_i);
+			}
 		}
 		else
 		{
-			interaction.type = MEI;
+			interaction.albedo = textures[material.albedo_index].sample(uv);
+		}
+	}
+	else
+	{
+		interaction.n = glm::vec3(0.0);
+		VolumeMaterial material = volume_materials[hit.id - 0x0ffffff0];
+		interaction.type = material.model;
+		if(interaction.type == RAYLEIGH)
+		{
+			interaction.albedo = material.albedo;
+		}
+		else if(interaction.type == MEI)
+		{
 			interaction.albedo = material.albedo;
 			interaction.anisotropy = material.anisotropy;
 		}

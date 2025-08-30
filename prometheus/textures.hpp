@@ -2,7 +2,7 @@
 #include "stdafx.hpp"
 #include "color.hpp"
 
-class Texture
+class LDRTexture
 {
 private:
 	struct alignas(4) _Pixel
@@ -40,7 +40,7 @@ private:
 	}
 
 public:
-	Texture(const Texture& other)
+	LDRTexture(const LDRTexture& other)
 	{
 		_width = other._width;
 		_height = other._height;
@@ -52,7 +52,7 @@ public:
 		}
 	}
 
-	Texture(std::string filename, bool srgb = false) : _srgb(srgb)
+	LDRTexture(std::string filename, bool srgb = false) : _srgb(srgb)
 	{
 		printf("Loading: %s\r", filename.c_str());
 		int comp;
@@ -67,14 +67,14 @@ public:
 		printf("Loaded: %s \n", filename.c_str());
 	}
 
-	Texture(float value, bool srgb = false) : _srgb(srgb)
+	LDRTexture(float value, bool srgb = false) : _srgb(srgb)
 	{
 		_pixels = _new _Pixel[1];
 		_width =_height = 1;
 		_pixels[0].r = _pixels[0].g = _pixels[0].b = _pixels[0].a = (uint8_t)(value * 255.0f + 0.5f);
 	}
 
-	Texture(glm::vec3 value, bool srgb = false) : _srgb(srgb)
+	LDRTexture(glm::vec3 value, bool srgb = false) : _srgb(srgb)
 	{
 		_pixels = _new _Pixel[1];
 		_width = _height = 1;
@@ -84,7 +84,7 @@ public:
 		_pixels[0].a = 255;
 	}
 
-	~Texture()
+	~LDRTexture()
 	{
 		delete[] _pixels;
 	}
@@ -107,7 +107,7 @@ public:
 	}
 };
 
-class HDRImageTexture
+class HDRTexture
 {
 public:
 	struct Pixel
@@ -117,19 +117,19 @@ public:
 		float b;
 	};
 
-	Pixel* pixels;
-	int width;
-	int height;
+	Pixel* _pixels;
+	int _width;
+	int _height;
 
 	inline glm::vec3 read(const glm::ivec2& iuv) const
 	{
-		int i = iuv.y * width + iuv.x;
-		return glm::vec3(pixels[i].r, pixels[i].g, pixels[i].b);// *(1.0f / 255.0f);
+		int i = iuv.y * _width + iuv.x;
+		return glm::vec3(_pixels[i].r, _pixels[i].g, _pixels[i].b);// *(1.0f / 255.0f);
 	}
 
 	inline glm::ivec2 get_nearest(const glm::vec2& uv) const
 	{
-		glm::ivec2 mv = glm::ivec2(width, height);
+		glm::ivec2 mv = glm::ivec2(_width, _height);
 		glm::ivec2 iuv = glm::ivec2(uv) + mv;
 		iuv.x = iuv.x % mv.x; iuv.y = iuv.y % mv.y;
 		return  iuv;
@@ -140,23 +140,32 @@ public:
 		return read(get_nearest(uv));
 	}
 
-	HDRImageTexture(std::string filename)
+	HDRTexture(glm::vec3 value)
+	{
+		_pixels = _new Pixel[1];
+		_width = _height = 1;
+		_pixels[0].r = (uint8_t)(value[0] * 255.0f + 0.5f);
+		_pixels[0].g = (uint8_t)(value[1] * 255.0f + 0.5f);
+		_pixels[0].b = (uint8_t)(value[2] * 255.0f + 0.5f);
+	}
+
+	HDRTexture(std::string filename)
 	{
 		std::cout << "Loading: " << filename << "\r";
 		int comp;
 		stbi_set_flip_vertically_on_load(true);
-		pixels = (Pixel*)stbi_loadf(filename.c_str(), &width, &height, &comp, STBI_rgb);
-		if (pixels) std::cout << "Loaded: " << filename << "\n";
+		_pixels = (Pixel*)stbi_loadf(filename.c_str(), &_width, &_height, &comp, STBI_rgb);
+		if (_pixels) std::cout << "Loaded: " << filename << "\n";
 	}
 
-	~HDRImageTexture()
+	~HDRTexture()
 	{
-		delete[] pixels;
+		delete[] _pixels;
 	}
 
 	glm::vec3 sample(const glm::vec2& uv) const
 	{
-		glm::vec2 _uv = uv * glm::vec2(width, height);
+		glm::vec2 _uv = uv * glm::vec2(_width, _height);
 		glm::vec3 s00 = read_nearest(_uv + glm::vec2(-0.5f, -0.5f));
 		glm::vec3 s10 = read_nearest(_uv + glm::vec2(0.5f, -0.5f));
 		glm::vec3 s01 = read_nearest(_uv + glm::vec2(-0.5f, 0.5f));

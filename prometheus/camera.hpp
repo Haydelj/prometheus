@@ -10,12 +10,9 @@ class Camera
 public:
 	glm::vec2 sensor_size;
 	glm::uvec2 sensor_res;
-	std::vector<glm::vec3> clean_data_buffer;
+	std::vector<glm::vec3> sensor_response_buffer;
 	std::vector<glm::vec3> albedo_buffer;
-
-	std::vector<glm::vec3> lens_data_buffer;
-
-	float _iso;
+	float iso;
 
 private:
 	float _focal_depth, _inv_focal_depth, _focal_length, _aperture_stops, _squeeze;
@@ -33,19 +30,19 @@ public:
 	void look_at(const glm::vec3& position, const glm::vec3& target, const glm::vec3& up);
 	void set_focal_length(float focal_length);
 	void set_aperature(float aperture_stops);
-	void set_iso(float iso) { _iso = iso; }
+	void set_iso(float iso) { iso = iso; }
 	void set_sensor_res(const glm::uvec2& sensor_res) { 
 		this->sensor_res = sensor_res; 
-		clean_data_buffer.resize(sensor_res.x * sensor_res.y);
+		sensor_response_buffer.resize(sensor_res.x * sensor_res.y);
 		albedo_buffer.resize(sensor_res.x * sensor_res.y); 
-		lens_data_buffer.resize(sensor_res.x * sensor_res.y);
 	}
 
 	Ray generate_ray(const glm::uvec2& pixel_pos, RandomNumberGenerator& rng, bool sample = true, bool sample_aperature = true);
 
-	void denoise();
-	static glm::vec3 sensor_response(uint lambda);
+	glm::vec3 linear_sensor_response(float randiance, uint lambda);
+	glm::vec3 tonemap_sensor_response(const glm::vec3& sensor_response);
 
+	void denoise_sensor();
 	void copy_pixel(uint index, uint8_t* target);
 	void copy_pixel(uint x, uint y, uint8_t* target);
 	void copy_frame_buffer(uint8_t* target);
