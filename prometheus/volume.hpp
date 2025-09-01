@@ -12,19 +12,19 @@ public:
 	uint id;
 	//float (*density)(uint) { default_density };
 
-	float compute_attenuation(float t, uint lambda)
+	float density_function(uint lambda)
 	{
-		float d = density_function(lambda) * density;
-		return std::exp(-t * d);
-	}
-
-	static float density_function(uint lambda)
-	{
+		return 1.0f;
 		float l2 = lambda * lambda;
 		const float sacle = powf(390.0f, 4.0f);
 		return sacle / (l2 * l2);
 	}
 
+	float compute_attenuation(float t, uint lambda)
+	{
+		float d = density_function(lambda) * density;
+		return std::exp(-t * d);
+	}
 
 	bool intersect(const Ray& ray, uint lambda, Hit& hit, RandomNumberGenerator& rng)
 	{

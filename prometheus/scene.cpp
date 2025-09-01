@@ -36,8 +36,8 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 	volume.density = 0.05;
 	volume.id = 0x0ffffff0 + 0;
 
-	volume_materials[0].model = RAYLEIGH;
-	volume_materials[0].anisotropy = 0.95f;
+	volume_materials[0].model = MEI;
+	volume_materials[0].anisotropy = 0.85f;
 	volume_materials[0].albedo = glm::vec3(1.0f);
 
 	float ml_pdf_sum = 0.0f;
@@ -93,27 +93,6 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 			ev_pdf[i] *= ev_pdf.size();
 		}
 	}
-
-	float lambda_pdf_total = 0.0f;
-	//glm::vec3 t = lrgb_to_xyz(glm::vec3(0.299, 0.587, 0.114));
-	for(uint i = 0; i < 391; ++i)
-	{
-		uint lambda = i + 390;
-		float pdf = d65[lambda];
-		//float pdf = 1.0f;
-		lambda_cdf.push_back(lambda_pdf_total);
-		lambda_pdf.push_back(pdf);
-		lambda_pdf_total += pdf;
-	}
-
-	for(uint i = 0; i < lambda_cdf.size(); ++i)
-	{
-		lambda_cdf[i] /= lambda_pdf_total;
-		lambda_pdf[i] /= lambda_pdf_total;
-		lambda_pdf[i] *= lambda_pdf.size();
-	}
-
-	printf("%f\n", lambda_pdf_total);
 }
 
 static inline void consume_line(char* data, size_t& index)
@@ -452,16 +431,6 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 	printf("Loaded: %s \n", file_path.c_str());
 
 	return true;
-}
-
-
-
-uint Scene::gen_lambda(RandomNumberGenerator& rng, float& pdf)
-{
-	Sample sample = sample_pdf(lambda_cdf, lambda_pdf, rng);
-	uint lambda = sample.index + 390;
-	pdf = sample.pdf;
-	return lambda;
 }
 
 void Scene::sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng, Hit& hit, glm::vec3& wi, float& pdf)

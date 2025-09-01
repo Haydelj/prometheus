@@ -53,14 +53,10 @@ private:
 	std::vector<float> ev_cdf;
 	std::vector<float> ev_pdf;
 
-	std::vector<float> lambda_cdf;
-	std::vector<float> lambda_pdf;
-
 public:
 	Scene(std::string file_path, std::string file_name, std::string texture_path, std::string ev_file_path = "");
 	bool load_mtl(std::string file_path, std::string texture_path);
 
-	uint gen_lambda(RandomNumberGenerator& rng, float& pdf);
 
 	Interaction gen_interaction(const Ray& ray, const Hit& hit, RandomNumberGenerator& rng);
 

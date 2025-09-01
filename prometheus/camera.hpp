@@ -20,6 +20,9 @@ private:
 	glm::vec3 _position, _x, _y, _z;
 	bool _clamped_sensor_response;
 
+	std::vector<float> _lambda_cdf;
+	std::vector<float> _lambda_pdf;
+
 	OIDNDevice _device;
 	OIDNFilter _filter; // generic ray tracing filter
 	OIDNFilter _albedo_filter;
@@ -38,6 +41,7 @@ public:
 	}
 
 	Ray generate_ray(const glm::uvec2& pixel_pos, RandomNumberGenerator& rng, bool sample = true, bool sample_aperature = true);
+	uint generate_lambda(const glm::uvec2& pixel_pos, RandomNumberGenerator& rng, float& pdf);
 
 	glm::vec3 linear_sensor_response(float randiance, uint lambda);
 	glm::vec3 tonemap_sensor_response(const glm::vec3& sensor_response);

@@ -14,6 +14,25 @@ Camera::Camera(glm::uvec2 sensor_res, glm::vec2 sensor_size, float focal_length,
 	oidnCommitDevice(_device);
 	_filter = oidnNewFilter(_device, "RT");
 	_albedo_filter = oidnNewFilter(_device, "RT");
+
+	float lambda_pdf_total = 0.0f;
+	for(uint i = 0; i < 391; ++i)
+	{
+		uint lambda = i + 390;
+		float pdf = d65[lambda];
+		_lambda_cdf.push_back(lambda_pdf_total);
+		_lambda_pdf.push_back(pdf);
+		lambda_pdf_total += pdf;
+	}
+
+	for(uint i = 0; i < _lambda_cdf.size(); ++i)
+	{
+		_lambda_cdf[i] /= lambda_pdf_total;
+		_lambda_pdf[i] /= lambda_pdf_total;
+		_lambda_pdf[i] *= _lambda_pdf.size();
+	}
+
+	printf("%f\n", lambda_pdf_total);
 }
 
 void Camera::look_at(const glm::vec3& position, const glm::vec3& target, const glm::vec3& up)
@@ -58,6 +77,30 @@ Ray Camera::generate_ray(const glm::uvec2& pixel_pos, RandomNumberGenerator& rng
 	ray.t_max = 1024.0f * 1024.0f;
 
 	return ray;
+}
+
+static void sample_pdf(const std::vector<float>& cdf, const std::vector<float>& pdf, RandomNumberGenerator& rng, uint& sample_index, float& sample_pdf)
+{
+	sample_index = 0;
+	uint end = cdf.size();
+
+	float rand = rng.randf();
+	while((sample_index + 1) != end)
+	{
+		uint middle = (sample_index + end) / 2;
+		if(rand >= cdf[middle]) sample_index = middle;
+		else                    end = middle;
+	}
+
+	sample_pdf = pdf[sample_index];
+}
+
+uint Camera::generate_lambda(const glm::uvec2& pixel_pos, RandomNumberGenerator& rng, float& pdf)
+{
+	uint lambda;
+	sample_pdf(_lambda_cdf, _lambda_pdf, rng, lambda, pdf);
+	lambda += 390;
+	return lambda;
 }
 
 void Camera::denoise_sensor()

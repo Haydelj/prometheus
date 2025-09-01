@@ -12,7 +12,6 @@ class WideBVH
 public:
 	const static uint WIDTH = 8;
 	const static uint MAX_FOREST_SIZE = WIDTH - 1;
-	const static uint MAX_LEAF_PRIMS = 1;
 
 	struct alignas(64) Node
 	{
@@ -87,6 +86,15 @@ private:
 		float cost;
 	};
 
+	static bool has_shared_edge(const glm::uvec3& a, const  glm::uvec3& b)
+	{
+		uint count = 0;
+		for(uint i = 0; i < 3; ++i)
+			for(uint j = 0; j < 3; ++j)
+				if(a[i] == b[j])
+					++count;
+		return count == 2;
+	}
 
 	//Subroutines to build decision tree
 	int calculate_cost(const BVH2& bvh2, uint node_index, std::vector<Decision>& decisions)
@@ -124,7 +132,7 @@ private:
 			{
 				float cost_leaf = INFINITY;
 
-				if(num_primitives <= MAX_LEAF_PRIMS)
+				if(num_primitives <= 1)
 				{
 					cost_leaf = node.aabb.surface_area() * float(num_primitives);
 				}
@@ -376,7 +384,7 @@ public:
 				uint32_t child_index0 : 28;
 				struct
 				{
-					uint32_t exp : 8;
+					uint32_t exp    : 8;
 					uint32_t anchor : 24;
 				}exts[3];
 				uint8_t min_x[WIDTH];
@@ -431,7 +439,6 @@ public:
 			exts[0].exp = f32_to_u32(e[0]) >> 23;
 			exts[1].exp = f32_to_u32(e[1]) >> 23;
 			exts[2].exp = f32_to_u32(e[2]) >> 23;
-
 
 			float f = u32_to_f32(exts[0].anchor << 8);
 			assert(f == p[0]);
@@ -507,20 +514,11 @@ public:
 	~CompressedWideBVH() = default;
 };
 
-inline void __intersect(const glm::vec3& ood, const glm::vec3& rcpd, float t_min, float t_max, const CompressedWideBVH::Node& node, float t_out[8])
+inline __m256 __intersect(const glm::vec3& ood, const glm::vec3& rcpd, float t_min, float t_max, const CompressedWideBVH::Node& node)
 {
-	__m256 rcpd_x = _mm256_set1_ps(rcpd.x);
-	__m256 rcpd_y = _mm256_set1_ps(rcpd.y);
-	__m256 rcpd_z = _mm256_set1_ps(rcpd.z);
-
-	__m256 ood_x = _mm256_set1_ps(ood.x);
-	__m256 ood_y = _mm256_set1_ps(ood.y);
-	__m256 ood_z = _mm256_set1_ps(ood.z);
-
 	__m256 px = _mm256_set1_ps(u32_to_f32(node.exts[0].anchor << 8));
 	__m256 py = _mm256_set1_ps(u32_to_f32(node.exts[1].anchor << 8));
 	__m256 pz = _mm256_set1_ps(u32_to_f32(node.exts[2].anchor << 8));
-
 	__m256 ex = _mm256_set1_ps(u32_to_f32(node.exts[0].exp << 23));
 	__m256 ey = _mm256_set1_ps(u32_to_f32(node.exts[1].exp << 23));
 	__m256 ez = _mm256_set1_ps(u32_to_f32(node.exts[2].exp << 23));
@@ -532,6 +530,13 @@ inline void __intersect(const glm::vec3& ood, const glm::vec3& rcpd, float t_min
 	__m256 min_z = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_loadu_si64(node.min_z))), ez, pz);
 	__m256 max_z = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_loadu_si64(node.max_z))), ez, pz);
 
+	__m256 rcpd_x = _mm256_set1_ps(rcpd.x);
+	__m256 rcpd_y = _mm256_set1_ps(rcpd.y);
+	__m256 rcpd_z = _mm256_set1_ps(rcpd.z);
+	__m256 ood_x = _mm256_set1_ps(ood.x);
+	__m256 ood_y = _mm256_set1_ps(ood.y);
+	__m256 ood_z = _mm256_set1_ps(ood.z);
+
 	__m256 r0_x = _mm256_fmsub_ps(min_x, rcpd_x, ood_x);
 	__m256 r1_x = _mm256_fmsub_ps(max_x, rcpd_x, ood_x);
 	__m256 r0_y = _mm256_fmsub_ps(min_y, rcpd_y, ood_y);
@@ -541,12 +546,12 @@ inline void __intersect(const glm::vec3& ood, const glm::vec3& rcpd, float t_min
 
 	__m256 ray_t_min = _mm256_set1_ps(t_min);
 	__m256 ray_t_max = _mm256_set1_ps(t_max);
-	float _t_max[8];
-	_mm256_store_ps(t_out, _mm256_max_ps(_mm256_max_ps(_mm256_min_ps(r0_x, r1_x), _mm256_min_ps(r0_y, r1_y)), _mm256_max_ps(_mm256_min_ps(r0_z, r1_z), ray_t_min)));
-	_mm256_store_ps(_t_max, _mm256_min_ps(_mm256_min_ps(_mm256_max_ps(r0_x, r1_x), _mm256_max_ps(r0_y, r1_y)), _mm256_min_ps(_mm256_max_ps(r0_z, r1_z), ray_t_max)));
 
-	for(uint i = 0; i < 8; ++i)
-		if(t_out[i] > _t_max[i]) t_out[i] = t_max;
+	__m256 hit_t =     _mm256_max_ps(_mm256_max_ps(_mm256_min_ps(r0_x, r1_x), _mm256_min_ps(r0_y, r1_y)), _mm256_max_ps(_mm256_min_ps(r0_z, r1_z), ray_t_min));
+	__m256 hit_t_max = _mm256_min_ps(_mm256_min_ps(_mm256_max_ps(r0_x, r1_x), _mm256_max_ps(r0_y, r1_y)), _mm256_min_ps(_mm256_max_ps(r0_z, r1_z), ray_t_max));
+	__m256 hit_mask =  _mm256_cmp_ps(hit_t, hit_t_max, _CMP_GT_OQ);
+	hit_t = _mm256_blendv_ps(hit_t, ray_t_max, hit_mask);
+	return hit_t;
 }
 
 inline bool __intersect(const Ray& ray, const Triangle& tri, Hit& hit)
@@ -605,20 +610,22 @@ inline bool __intersect(const Ray& ray, const std::vector<CompressedWideBVH::Nod
 		const CompressedWideBVH::Node node = packed_nodes[current_entry.index];
 		if(node.is_int)
 		{
-			uint insert_depth = node_stack_size;
-			float t[8]; __intersect(ood, rcpd, ray.t_min, ray.t_max, node, t);
+			const uint insert_depth = node_stack_size;
+
+			__m256 t = __intersect(ood, rcpd, ray.t_min, ray.t_max, node);
 			for(uint i = 0; i <= node.width; ++i)
 			{
-				if(t[i] >= hit.t) continue;
+				float t_i = t.m256_f32[i];
+				if(t_i >= hit.t) continue;
 
 				uint j = node_stack_size++;
 				for(; j > insert_depth; --j)
 				{
-					if(node_stack[j - 1].hit_t > t[i]) break;
+					if(node_stack[j - 1].hit_t > t_i) break;
 					node_stack[j]._u64 = node_stack[j - 1]._u64;
 				}
 
-				node_stack[j].hit_t = t[i];
+				node_stack[j].hit_t = t_i;
 				node_stack[j].index = node.child_index0 + i;
 			}
 		}

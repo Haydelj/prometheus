@@ -16,14 +16,15 @@ void PathTracer::render(uint mode, uint8_t* frame_buffer)
 	const uint num_tiles_y = _camera->sensor_res.y / Tile::HEIGHT;
 	const uint num_tiles = num_tiles_x * num_tiles_y;
 	
+	rays_traced = 0;
 	tiles_rendered = 0;
 	tbb::parallel_for(tbb::blocked_range<int>::blocked_range(0, num_tiles), [&](tbb::blocked_range<int> r)
 	{
 		for(uint tile_index = r.begin(); tile_index < r.end(); ++tile_index)
 		{
 			Tile tile;
-			tile.x = tile_index % num_tiles_x;
-			tile.y = tile_index / num_tiles_x;
+			tile.x = tile_index / num_tiles_y;
+			tile.y = tile_index % num_tiles_y;
 			tile.x *= Tile::WIDTH;
 			tile.y *= Tile::HEIGHT;
 
@@ -76,6 +77,7 @@ void PathTracer::_cast_tile(uint8_t* frame_buffer, Tile tile)
 			Ray ray = _camera->generate_ray({ frame_x, frame_y }, rng, false);
 			Hit hit; hit.t = ray.t_max;
 
+			hit.steps = 0;
 			glm::vec3 color(0.0f); tile_ray_count++;
 			if(__intersect(ray, _scene->nodes, _scene->mesh, hit))
 			{
@@ -87,6 +89,7 @@ void PathTracer::_cast_tile(uint8_t* frame_buffer, Tile tile)
 			{
 				color += _scene->sample_enviornment(glm::normalize(ray.d));
 			}
+			//color = (float)hit.steps * glm::vec3(1.0 / 256.0f);
 			copy_pixel(tonemap(color), &frame_buffer[frame_index * 4]);
 		}
 	}
@@ -122,11 +125,11 @@ void PathTracer::_path_trace_tile(uint8_t* frame_buffer, Tile tile)
 			for (uint i = 0; i < samples_per_pixel; ++i)
 			{
 				float attenuation = 1.0f, radiance = 0.0f, brdf_pdf = 1.0f, ml_pdf = 0.0f, ev_pdf = 0.0f, lambda_pdf = 1.0f, ml_weight = 0.0f, ev_weight = 0.0f;;
-				Ray ray;  Hit hit; uint lambda = _scene->gen_lambda(rng, lambda_pdf);
+				Ray ray = _camera->generate_ray({ frame_x, frame_y }, rng); ray.d = glm::normalize(ray.d); //must be normalized to preform volume intersection
+				uint lambda = _camera->generate_lambda({frame_x, frame_y}, rng, lambda_pdf);
+				
 
-				ray = _camera->generate_ray({ frame_x, frame_y }, rng);
-				ray.d = glm::normalize(ray.d);
-
+				Hit hit;
 				for (uint j = 0; j < max_bounces; ++j)
 				{
 					hit.t = ray.t_max;
@@ -165,7 +168,7 @@ void PathTracer::_path_trace_tile(uint8_t* frame_buffer, Tile tile)
 
 						if(j + 1 >= max_bounces) break;
 
-						glm::vec3 pos = ray.o + ray.d * hit.t, wo = glm::normalize(-ray.d), wi;
+						glm::vec3 pos = ray.o + ray.d * hit.t, wo = -ray.d, wi;
 						float bsdf_attenuation = interaction.sample_bsdf(wo, lambda, rng, wi, brdf_pdf);
 
 						if(use_nee)

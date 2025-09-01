@@ -14,7 +14,7 @@ const uint final_size = 24 * 1024 * 1024;
 const uint final_width  = static_cast<uint>(sqrt(final_size * aspect_width / aspect_height) / 16 + 0.5f) * 16;
 const uint final_height = static_cast<uint>((final_width * aspect_height / aspect_width) / 16 + 0.5f) * 16;
 
-const uint interactive_size = 1 * 1024 * 1024;
+const uint interactive_size = final_size / 16;
 const uint interactive_width  = static_cast<uint>(sqrt(interactive_size * aspect_width / aspect_height) / 16 + 0.5f) * 16;
 const uint interactive_height = static_cast<uint>((interactive_width * aspect_height / aspect_width) / 16 + 0.5f) * 16;
 
@@ -191,8 +191,7 @@ void mouse_wheel(int button, int dir, int x, int y)
 	path_tracer.frames_accumulated = 0;
 	if(key_states['z'])
 	{
-		if(camera_focal_length < 50.0f) camera_focal_length += dir;
-		else                            camera_focal_length += dir * 2;
+		camera_focal_distance += dir * camera_focal_distance / camera_focal_length * 2.0f;
 	}
 	else if(key_states['x'])
 	{
@@ -209,7 +208,7 @@ void mouse_wheel(int button, int dir, int x, int y)
 
 		preview_samples_per_pixel = std::max(1u, final_samples_per_pixel / 64u);
 	}
-	else camera_focal_distance += dir * camera_focal_distance / camera_focal_length * 2.0f;
+	else camera_focal_length += dir;
 
 	camera_focal_length = std::max(9.0f, camera_focal_length);
 	camera_aperature_index = glm::clamp(camera_aperature_index, -1, 10);
@@ -365,7 +364,7 @@ void uninitalize_renderer()
 int main(int argc, char* argv[])
 {
 	tbb::task_arena::constraints arena_constraints;
-	arena_constraints.set_max_concurrency(18);
+	//arena_constraints.set_max_concurrency(18);
 	//arena_constraints.set_max_threads_per_core(1);
 	//arena_constraints.set_core_type(tbb::info::core_types().back());
 
