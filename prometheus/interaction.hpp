@@ -10,7 +10,6 @@ enum InteractionModels
 
 	LAMBERTIAN,
 	MICROFACET,
-	MICROFACET_VOLUME,
 
 	RAYLEIGH,
 	MEI,
@@ -19,13 +18,14 @@ enum InteractionModels
 struct Interaction
 {
 	uint type;
-	glm::vec3 albedo;
 	glm::vec3 n;
+	glm::vec3 gn;
+	glm::vec3 color;
+	float roughness;
+	float metalness;
 	float ior_i;
 	float ior_o;
 	float depth;
-	float roughness;
-	float metalness;
 
 	//aerosols: [0.20 - 0.70]
 	//haze:     [0.70 - 0.80]
@@ -34,7 +34,12 @@ struct Interaction
 	//rain:     [0.90 - 1.00]
 	float anisotropy;
 
-	float sample_radiance(uint lambda) const;
-	float sample_bsdf(const glm::vec3& wo, uint lambda, RandomNumberGenerator& rng, glm::vec3& wi, float& pdf);
-	float evaluate_bsdf(const glm::vec3& wo, const glm::vec3& wi, uint lambda) const;
+	float pdf(const glm::vec3& wo, const glm::vec3& wi) const;
+	glm::vec3 sample(const glm::vec3& wo, RandomNumberGenerator& rng) const;
+	float reflectance(const glm::vec3& wo, const glm::vec3& wi, uint lambda) const;
+	glm::vec3 reflectance(const glm::vec3& wo, const glm::vec3& wi) const;
+
+	float albedo(uint lambda) const;
+	float radiance(uint lambda) const;
+	glm::vec3 radiance() const;
 };

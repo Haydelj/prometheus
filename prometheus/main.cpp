@@ -21,8 +21,8 @@ const uint interactive_height = static_cast<uint>((interactive_width * aspect_he
 bool full_res{false};
 const float squeeze = 1.0f;
 
-//Scene scene("./res/", "porsche964.obj", "./res/textures/", "lilienstein_4k.hdr");
-Scene scene("./res/", "s-91x-pegasus.obj", "./res/textures/");
+Scene scene("./res/", "porsche964.obj", "./res/textures/", "./res/textures/kloofendal_48d_partly_cloudy_puresky_4k.hdr");
+//Scene scene("./res/", "s-91x-pegasus.obj", "./res/textures/", "./res/textures/lilienstein_4k.hdr");
 //Scene scene("./res/", "spacesuite.obj", "./res/textures/");
 //Scene scene("./res/", "cornell-scene.obj", "./res/textures/");
 Camera camera({interactive_width, interactive_height}, {aspect_width <= aspect_height ? sensor_size :  sensor_size * aspect_width / aspect_height,  aspect_height <= aspect_width ? sensor_size : sensor_size * aspect_height / aspect_width }, 50.0f, 1.4f, squeeze);
@@ -35,10 +35,10 @@ float camera_focal_distance = 5.0f;
 float camera_rotation_delta = 0.0f;
 float camera_inclination_delta= 0.0f;
 
-float camera_focal_length = 40.0f;
+float camera_focal_length = 50.0f;
 float camera_iso = 100.0f;
 int camera_aperature_index = 6;
-glm::vec3 camera_position(0.0f, 0.0f, 5.0f);
+glm::vec3 camera_position(0.0f, 0.8f, 5.0f);
 glm::vec3 up(0.0f, 1.0f, 0.0f);
 
 bool focus = false;
@@ -69,7 +69,7 @@ GLuint gl_render_texture_id;
 static void display_framebuffer(bool gen_mip = true)
 {
 	glBindTexture(GL_TEXTURE_2D, gl_render_texture_id);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, camera.sensor_res.x, camera.sensor_res.y, 0, GL_RGBA, GL_UNSIGNED_BYTE, frame_buffer);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, camera.res.x, camera.res.y, 0, GL_RGBA, GL_UNSIGNED_BYTE, frame_buffer);
 	if(gen_mip) glGenerateMipmap(GL_TEXTURE_2D);
 	glBindTexture(GL_TEXTURE_2D, 0);
 
@@ -117,7 +117,7 @@ void key_down(unsigned char key, int x, int y)
 	}
 	if(key == 'p')
 	{
-		interactive_mode = interactive_mode ^ 1;
+		interactive_mode = (interactive_mode + 1) % PathTracer::NUM_MODES;
 	}
 	if(key == 'f')
 	{
@@ -155,12 +155,11 @@ void mouse_input(int button, int state, int x, int y)
 		}
 		else
 		{
-			RandomNumberGenerator rng;
 			Ray ray;
-			if(focus) ray = camera.generate_ray({interactive_width / 2, interactive_height / 2}, rng, false, false);
-			else      ray = camera.generate_ray({x / squeeze, y}, rng, false, false);
+			if(focus) ray = camera.generate_ray({interactive_width / 2, interactive_height / 2});
+			else      ray = camera.generate_ray({x / squeeze, y});
 			Hit hit; hit.t = ray.t_max;
-			__intersect(ray, scene.nodes, scene.mesh, hit);
+			scene.intersect(ray, hit);
 			camera_focal_distance = hit.t;
 		}
 	}
@@ -205,8 +204,6 @@ void mouse_wheel(int button, int dir, int x, int y)
 	{
 		if (dir > 0 && final_samples_per_pixel < 4096) final_samples_per_pixel *= 2;
 		if (dir < 0 && final_samples_per_pixel > 1) final_samples_per_pixel /= 2;
-
-		preview_samples_per_pixel = std::max(1u, final_samples_per_pixel / 64u);
 	}
 	else camera_focal_length += dir;
 
@@ -257,7 +254,7 @@ void draw()
 		camera.set_focal_length(camera_focal_length);
 		camera.set_iso(camera_iso);
 
-		path_tracer.max_bounces = 4;
+		path_tracer.max_bounces = 2;
 		path_tracer.samples_per_pixel = 1;
 
 		auto trace_start = std::chrono::high_resolution_clock::now();
@@ -300,11 +297,12 @@ void draw()
 			uint64_t rays = path_tracer.rays_traced;
 			float rays_per_second = static_cast<float>(rays) / seconds;
 			printf("MR/s: %.2f | Time: %.2fs\n", rays_per_second / 1'000'000.0f, seconds);
+			//camera.denoise_sensor();
 			render_state = COMPLETE;
 		}
 
 		char buffer[2048];
-		float progress = (float)path_tracer.tiles_rendered * PathTracer::Tile::SIZE / camera.sensor_res.x / camera.sensor_res.y;
+		float progress = (float)path_tracer.tiles_rendered * PathTracer::Tile::SIZE / camera.res.x / camera.res.y;
 		sprintf_s(buffer, "Progress: %.2f%%", 100.0f * progress );
 		glutSetWindowTitle(buffer);
 	}
@@ -409,20 +407,21 @@ int main(int argc, char* argv[])
 			camera_position += camera_movment * 10.0f / 144.0f;
 		}
 
-	#if 0
+	#if 1
 		camera.look_at(camera_position, camera_position + camera_direction * camera_focal_distance, up);
 		camera.set_aperature(powf(2.0f, camera_aperature_index * 0.5f));
 		camera.set_focal_length(camera_focal_length);
 		camera.set_iso(camera_iso);
+		camera.set_sensor_res({final_width, final_height});
 
-		path_tracer.ray_cast = false;
-		path_tracer.set_max_bounces(16);
-		path_tracer.set_samples_per_pixel(16);
-		path_tracer.render();
+		auto start = std::chrono::high_resolution_clock::now();
 
-		while(!path_tracer.done.load()) std::this_thread::yield(); //block
+		path_tracer.max_bounces - 16;
+		path_tracer.samples_per_pixel = 16;
+		path_tracer.render(PathTracer::CAST, frame_buffer);
 
-		return 0;
+		auto finish = std::chrono::high_resolution_clock::now();
+		printf("%dms\n", std::chrono::duration_cast<std::chrono::milliseconds>(finish - start).count());
 	#endif
 
 		initalize_renderer();

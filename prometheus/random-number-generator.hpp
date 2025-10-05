@@ -5,11 +5,10 @@
 class RandomNumberGenerator
 {
 private:
-	uint32_t _rng_state{ 2147483647u };
+	uint64_t _state;
 
 public:
-	RandomNumberGenerator(uint32_t seed = 0);
-	void seed(uint32_t seed);
+	RandomNumberGenerator(uint64_t seed);
 
 	float randf();
 	uint32_t randi();
@@ -22,11 +21,8 @@ public:
 	glm::vec3 cos_sample_hemisphere();
 	glm::vec3 sample_sphere();
 	float sample_gaussian();
+	uint sample_cdf(const std::vector<float>& cdf);
 
 private:
-	uint32_t _hash(uint32_t u);
-	uint32_t _fast_hash(uint32_t u);
-	uint32_t _faster_hash(uint32_t u);
-
 	float _build_float(uint32_t u);
 };

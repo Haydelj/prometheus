@@ -6,61 +6,141 @@
 #include "interaction.hpp"
 #include "ray.hpp"
 #include "volume.hpp"
-#include "intersect-opt2.hpp"
+#include "intersect-opt.hpp"
 
-struct SurfaceMaterial
+
+class MeshLight
 {
-	uint model{LAMBERTIAN};
-	uint normal_index{0};
-	uint albedo_index{0};
-	uint roughness_index{0};
-	uint metalness_index{0};
-	float ior{1.5f};
-	float emmission{0.0f};
+public:
+	struct Sample
+	{
+		glm::vec3 color{0.0f};
+		glm::vec3 p{0.0f};
+		glm::vec3 gn{0.0f};
+		float pdf{0.0f};
+		uint node_id{~0u};
+
+		float radiance(uint lambda) { return ::radiance(color, lambda); }
+		glm::vec3 radiance() { return color; }
+	};
+
+	struct Light
+	{
+		glm::vec3 color{0.0f};
+		float pdf{0.0f};
+		uint node_id{~0u};
+
+		float radiance(uint lambda) { return ::radiance(color, lambda); }
+		glm::vec3 radiance() { return color; }
+	};
+
+	bool valid{false};
+
+private:
+	std::vector<float> _cdf;
+	std::vector<Light> _lights;
+	std::vector<CompressedWideBVH::Node> _nodes;
+
+public:
+	MeshLight() {};
+	void build(const Mesh& mesh, const std::vector<glm::vec3>& radiances);
+
+	Sample sample(RandomNumberGenerator& rng) const;
+	bool intersect(const Ray& ray, Hit& hit, uint node_id = ~0u) const;
+	Light light(const Hit& hit) const;
 };
 
-struct VolumeMaterial
+
+class EVMap
 {
-	uint model{RAYLEIGH};
-	float anisotropy;
-	glm::vec3 albedo;
+public:
+	struct Sample
+	{
+		glm::vec3 wi{0.0f};
+		glm::vec3 color{0.0f};
+		float pdf{0.0f};
+
+		float radiance(uint lambda) { return ::radiance(color, lambda); }
+		glm::vec3 radiance() { return color; }
+	};
+
+	bool valid{false};
+
+private:
+	std::vector<float> _cdf;
+	std::vector<float> _pdf;
+	HDRTexture _map;
+
+public:
+	EVMap(const std::string& file_name);
+	Sample sample(RandomNumberGenerator& rng) const;
+	Sample sample(const glm::vec3& wi) const;
 };
 
 class Scene
 {
 public:
+	struct alignas(32) SurfaceMaterial
+	{
+		uint8_t model{LAMBERTIAN};
+		uint8_t use_nm : 1;
+		uint8_t use_cm : 1;
+		uint8_t use_rm : 1;
+		uint8_t use_mm : 1;
+		uint nm_index;
+		union
+		{
+			glm::vec3 color;
+			uint cm_index;
+		};
+		union
+		{
+			float roughness;
+			uint rm_index;
+		};
+		union
+		{
+			float metalness;
+			uint mm_index;
+		};
+		float ior;
+
+		SurfaceMaterial()
+		{
+			model = LAMBERTIAN;
+			use_nm = 0;
+			use_cm = 0;
+			use_rm = 0;
+			use_mm = 0;
+			nm_index = 0;
+			color = glm::vec3(1.0f);
+			roughness = 0.0f;
+			metalness = 0.0f;
+			ior = 1.52f;
+		}
+	};
+
+	struct VolumeMaterial
+	{
+		uint model{RAYLEIGH};
+		float anisotropy;
+		glm::vec3 albedo;
+	};
+
 	Mesh mesh;
+	MeshLight mesh_light;
+	EVMap ev_map;
 	Volume volume;
+
 	std::vector<LDRTexture> textures;
 	std::vector<SurfaceMaterial> surface_materials;
 	std::vector<VolumeMaterial> volume_materials;
 	std::vector<CompressedWideBVH::Node> nodes;
 
-	HDRTexture ev_map;
-
-	struct Sample
-	{
-		uint index;
-		float pdf;
-	};
-
-private:
-	float ml_area;
-	std::vector<float> ml_cdf;
-	std::vector<float> ml_pdf;
-	std::vector<uint> mesh_light_indices;
-
-	std::vector<float> ev_cdf;
-	std::vector<float> ev_pdf;
-
 public:
 	Scene(std::string file_path, std::string file_name, std::string texture_path, std::string ev_file_path = "");
 	bool load_mtl(std::string file_path, std::string texture_path);
 
-
-	Interaction gen_interaction(const Ray& ray, const Hit& hit, RandomNumberGenerator& rng);
-
-	void sample_mesh_light(const glm::vec3& pos, RandomNumberGenerator& rng, Hit& hit, glm::vec3& wi, float& pdf);
-	void sample_enviorment_light(RandomNumberGenerator& rng, glm::vec3& value, glm::vec3& wi, float& pdf);
-	glm::vec3 sample_enviornment(const glm::vec3& wi);
+	bool intersect(const Ray& ray, Hit& hit, uint flags = 0);
+	Interaction get_interaction(const Ray& ray, const Hit& hit);
 };

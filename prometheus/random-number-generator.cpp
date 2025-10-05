@@ -1,20 +1,19 @@
 #include "random-number-generator.hpp"
 
-RandomNumberGenerator::RandomNumberGenerator(uint32_t seed)
-{
-	this->seed(seed);
-}
+RandomNumberGenerator::RandomNumberGenerator(uint64_t seed) : _state(seed) {}
 
-void RandomNumberGenerator::seed(uint32_t seed)
-{
-	_rng_state = _hash((seed | 1u << 31) * 2147483647u);
-}
-
+//split mix 64
 uint32_t RandomNumberGenerator::randi()
 {
-	uint32_t r = _rng_state;
-	_rng_state = _faster_hash(_rng_state);
-	return r;
+	_state += 0x9E3779B97F4A7C15;
+
+	uint64_t z = _state;
+	z ^= z >> 30;
+	z *= 0xBF58476D1CE4E5B9;
+	z ^= z >> 27;
+	z *= 0x94D049BB133111EB;
+	z ^= z >> 31;
+	return z;
 }
 
 float RandomNumberGenerator::randf()
@@ -22,37 +21,10 @@ float RandomNumberGenerator::randf()
 	return _build_float(randi());
 }
 
-
-uint32_t RandomNumberGenerator::_hash(uint32_t u)
-{
-	u = (u + 0x7ed55d16u) + (u << 12u);
-	u = (u ^ 0xc761c23cu) ^ (u >> 19u);
-	u = (u + 0x165667b1u) + (u << 5u);
-	u = (u + 0xd3a2646cu) ^ (u << 9u);
-	u = (u + 0xfd7046c5u) + (u << 3u);
-	u = (u ^ 0xb55a4f09u) ^ (u >> 16u);
-	return u;
-}
-
-uint32_t RandomNumberGenerator::_fast_hash(uint32_t u)
-{
-	u += u << 10;
-	u ^= u >> 6;
-	u += u << 3;
-	u ^= u >> 11;
-	u += u << 15;
-	return u;
-}
-
-uint32_t RandomNumberGenerator::_faster_hash(uint32_t u)
-{
-	return 1664525 * u + 1013904223;
-}
-
 float RandomNumberGenerator::_build_float(uint32_t u)
 {
 	uint32_t bits = u & 0x007FFFFFu | 0x3F800000u;
-	return *((float*)(&bits)) - 1.0f;
+	return *(float*)&bits - 1.0f;
 }
 
 uint RandomNumberGenerator::sample_spectrum()
@@ -98,4 +70,20 @@ float RandomNumberGenerator::sample_gaussian()
 		u2 = randf();
 	}
 	return fast_sqrtf(-2.0f * logf(u1)) * cosf(2.0f * PI_F * u2);
+}
+
+uint RandomNumberGenerator::sample_cdf(const std::vector<float>& cdf)
+{
+	uint start = 0;
+	uint end = cdf.size();
+
+	float rand = randf();
+	while((start + 1) != end)
+	{
+		uint middle = (start + end) / 2;
+		if(rand >= cdf[middle]) start = middle;
+		else                    end = middle;
+	}
+
+	return start;
 }

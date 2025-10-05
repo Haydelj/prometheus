@@ -53,13 +53,7 @@
     <ClInclude Include="color.hpp">
       <Filter>rendering</Filter>
     </ClInclude>
-    <ClInclude Include="intersect-opt2.hpp">
-      <Filter>rendering</Filter>
-    </ClInclude>
-    <ClInclude Include="intersect-opt0.hpp">
-      <Filter>rendering</Filter>
-    </ClInclude>
-    <ClInclude Include="intersect-opt1.hpp">
+    <ClInclude Include="intersect-opt.hpp">
       <Filter>rendering</Filter>
     </ClInclude>
   </ItemGroup>

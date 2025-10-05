@@ -35,7 +35,7 @@ private:
 	inline glm::vec3 read_nearest(const glm::vec2& uv) const
 	{
 		glm::vec3 v = read(get_nearest(uv));
-		if (_srgb) v = srgb_to_lrgb(v);
+		if (_srgb) v = gamma_to_linear(v);
 		return v;
 	}
 
@@ -57,13 +57,7 @@ public:
 		printf("Loading: %s\r", filename.c_str());
 		int comp;
 		stbi_set_flip_vertically_on_load(true);
-		uint8_t* data = stbi_load(filename.c_str(), &_width, &_height, &comp, STBI_rgb_alpha);
-
-		_pixels = _new _Pixel[_width * _height];
-		for(uint i = 0; i < _width * _height * 4; ++i)
-			((uint8_t*)_pixels)[i] = data[i];
-
-		stbi_image_free(data);
+		_pixels = (_Pixel*)stbi_load(filename.c_str(), &_width, &_height, &comp, STBI_rgb_alpha);
 		printf("Loaded: %s \n", filename.c_str());
 	}
 
@@ -86,7 +80,7 @@ public:
 
 	~LDRTexture()
 	{
-		delete[] _pixels;
+		stbi_image_free(_pixels);
 	}
 
 	glm::vec3 sample(const glm::vec2& uv) const

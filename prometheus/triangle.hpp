@@ -21,5 +21,11 @@ public:
 
 	AABB aabb() const;
 	float area() const { return glm::length(glm::cross(vrts[1] - vrts[0], vrts[2] - vrts[0])) / 2.0f; }
+	glm::vec3 gn() const
+	{
+		const glm::vec3 e0 = vrts[2] - vrts[1];
+		const glm::vec3 e1 = vrts[0] - vrts[2];
+		return glm::normalize(glm::cross(e0, e1));
+	}
 };
 

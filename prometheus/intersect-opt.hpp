@@ -5,6 +5,13 @@
 #include "ray.hpp"
 #include "mesh.hpp"
 
+enum Flags
+{
+	CULL_BACK = 1 << 0,
+	CULL_FRONT = 1 << 1,
+	ACCEPT_FIRST = 1 << 2
+};
+
 constexpr uint INVALID_NODE = ~0x0;
 
 class WideBVH
@@ -131,11 +138,8 @@ private:
 			//use min(Cprim, Cinternal)
 			{
 				float cost_leaf = INFINITY;
-
 				if(num_primitives <= 1)
-				{
 					cost_leaf = node.aabb.surface_area() * float(num_primitives);
-				}
 
 				float cost_distribute = INFINITY;
 				char  distribute_left = INVALID_NODE;
@@ -361,7 +365,6 @@ static float u32_to_f32(uint u)
 	return *(float*)&u;
 }
 
-
 class CompressedWideBVH
 {
 public:
@@ -396,12 +399,11 @@ public:
 			};
 			struct
 			{
-				uint32_t         : 1;
+				uint32_t : 1;
 				uint32_t prim_id : 31;
 				Triangle tri;
 			};
 		};
-
 
 		Node() {};
 		Node(const Mesh& mesh, uint prim_id) : prim_id(prim_id)
@@ -514,7 +516,7 @@ public:
 	~CompressedWideBVH() = default;
 };
 
-inline __m256 __intersect(const glm::vec3& ood, const glm::vec3& rcpd, float t_min, float t_max, const CompressedWideBVH::Node& node)
+inline __m256 intersect(const CompressedWideBVH::Node& node, const glm::vec3& ood, const glm::vec3& rcpd, float t_min, float t_max)
 {
 	__m256 px = _mm256_set1_ps(u32_to_f32(node.exts[0].anchor << 8));
 	__m256 py = _mm256_set1_ps(u32_to_f32(node.exts[1].anchor << 8));
@@ -554,30 +556,38 @@ inline __m256 __intersect(const glm::vec3& ood, const glm::vec3& rcpd, float t_m
 	return hit_t;
 }
 
-inline bool __intersect(const Ray& ray, const Triangle& tri, Hit& hit)
+inline bool intersect(const Triangle& tri, const Ray& ray, Hit& hit, uint flags)
 {
-	//Rays/s: 1.38376e+07
-	glm::vec3 bc;
-	bc[0] = glm::dot(glm::cross(tri.vrts[2] - tri.vrts[1], tri.vrts[1] - ray.o), ray.d);
-	bc[1] = glm::dot(glm::cross(tri.vrts[0] - tri.vrts[2], tri.vrts[2] - ray.o), ray.d);
-	bc[2] = glm::dot(glm::cross(tri.vrts[1] - tri.vrts[0], tri.vrts[0] - ray.o), ray.d);
+	const glm::vec3 e0 = tri.vrts[2] - tri.vrts[1];
+	const glm::vec3 e1 = tri.vrts[0] - tri.vrts[2];
+	const glm::vec3 e2 = tri.vrts[1] - tri.vrts[0];
 
-	glm::vec3 gn = glm::cross(tri.vrts[1] - tri.vrts[0], tri.vrts[2] - tri.vrts[0]);
+	glm::vec3 gn = glm::cross(e0, e1);
 	float gn_dot_d = glm::dot(gn, ray.d);
+
+	if(abs(gn_dot_d) < 1.0e-6f) return false;
+	if((flags & CULL_BACK) && gn_dot_d > 0.0f) return false;
+	if((flags & CULL_FRONT) && gn_dot_d < 0.0f) return false;
+
+	glm::vec3 bc;
+	bc[0] = glm::dot(glm::cross(e0, tri.vrts[1] - ray.o), ray.d);
+	bc[1] = glm::dot(glm::cross(e1, tri.vrts[2] - ray.o), ray.d);
+	bc[2] = glm::dot(glm::cross(e2, tri.vrts[0] - ray.o), ray.d);
 
 	if(gn_dot_d > 0.0f) bc = -bc;
 	if(bc[0] < 0.0f || bc[1] < 0.0f || bc[2] < 0.0f) return false;
 
 	float t = glm::dot(gn, tri.vrts[0] - ray.o) / gn_dot_d;
-	if(t < ray.t_min || t > hit.t || isnan(t)) return false;
+	if(t <= ray.t_min || t >= hit.t) return false;
 
 	hit.t = t;
 	hit.bc = glm::vec2(bc) / (bc[0] + bc[1] + bc[2]);
 	hit.ff = gn_dot_d <= 0.0f;
+	hit.gn = glm::normalize(hit.ff ? gn : -gn);
 	return true;
 }
 
-inline bool __intersect(const Ray& ray, const std::vector<CompressedWideBVH::Node>& packed_nodes, const Mesh& mesh, Hit& hit)
+inline bool intersect(const CompressedWideBVH::Node* packed_nodes, const Ray& ray, Hit& hit, uint flags = 0)
 {
 	struct NodeStackEntry
 	{
@@ -593,7 +603,7 @@ inline bool __intersect(const Ray& ray, const std::vector<CompressedWideBVH::Nod
 		bool operator <(const NodeStackEntry& other) const { return hit_t < other.hit_t; }
 	};
 
-	uint node_stack_size = 1u; NodeStackEntry node_stack[32 * 3];
+	uint node_stack_size = 1u; NodeStackEntry node_stack[32 * 7];
 	node_stack[0].hit_t = ray.t_min;
 	node_stack[0].index = 0;
 
@@ -605,14 +615,13 @@ inline bool __intersect(const Ray& ray, const std::vector<CompressedWideBVH::Nod
 	{
 		NodeStackEntry current_entry = node_stack[--node_stack_size];
 		if(current_entry.hit_t >= hit.t) continue;
-		hit.steps++;
 
 		const CompressedWideBVH::Node node = packed_nodes[current_entry.index];
 		if(node.is_int)
 		{
 			const uint insert_depth = node_stack_size;
 
-			__m256 t = __intersect(ood, rcpd, ray.t_min, ray.t_max, node);
+			__m256 t = intersect(node, ood, rcpd, ray.t_min, ray.t_max);
 			for(uint i = 0; i <= node.width; ++i)
 			{
 				float t_i = t.m256_f32[i];
@@ -631,8 +640,9 @@ inline bool __intersect(const Ray& ray, const std::vector<CompressedWideBVH::Nod
 		}
 		else
 		{
-			if(__intersect(ray, node.tri, hit))
+			if(intersect(node.tri, ray, hit, flags))
 			{
+				if(flags & ACCEPT_FIRST) return true;
 				is_hit = true;
 				hit.id = node.prim_id;
 			}

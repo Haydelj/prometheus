@@ -10,30 +10,21 @@ class Volume
 public:
 	float density;
 	uint id;
-	//float (*density)(uint) { default_density };
 
-	float density_function(uint lambda)
+	float attenuation(float t) const
 	{
-		return 1.0f;
-		float l2 = lambda * lambda;
-		const float sacle = powf(390.0f, 4.0f);
-		return sacle / (l2 * l2);
+		const float cap = std::exp(-20.0f * density);
+		return std::min(cap, std::exp(-t * density));
 	}
 
-	float compute_attenuation(float t, uint lambda)
+	bool intersect(const Ray& ray, Hit& hit, RandomNumberGenerator& rng) const
 	{
-		float d = density_function(lambda) * density;
-		return std::exp(-t * d);
-	}
+		if (density == 0.0f) return false;
 
-	bool intersect(const Ray& ray, uint lambda, Hit& hit, RandomNumberGenerator& rng)
-	{
-		float d = density_function(lambda) * density;
-		//float d = density;
-		if (d == 0.0f) return false;
 #if 1
-		float t_volume = -std::logf(rng.randf()) / d;
+		float t_volume = -std::logf(rng.randf()) / density;
 		if (t_volume > hit.t) return false;
+		if(t_volume > 20.0f) return false;
 
 		hit.t = t_volume;
 		hit.id = id;

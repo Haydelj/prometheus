@@ -9,7 +9,7 @@ class Camera
 {
 public:
 	glm::vec2 sensor_size;
-	glm::uvec2 sensor_res;
+	glm::uvec2 res;
 	std::vector<glm::vec3> sensor_response_buffer;
 	std::vector<glm::vec3> albedo_buffer;
 	float iso;
@@ -35,16 +35,32 @@ public:
 	void set_aperature(float aperture_stops);
 	void set_iso(float iso) { iso = iso; }
 	void set_sensor_res(const glm::uvec2& sensor_res) { 
-		this->sensor_res = sensor_res; 
+		this->res = sensor_res; 
 		sensor_response_buffer.resize(sensor_res.x * sensor_res.y);
 		albedo_buffer.resize(sensor_res.x * sensor_res.y); 
 	}
 
-	Ray generate_ray(const glm::uvec2& pixel_pos, RandomNumberGenerator& rng, bool sample = true, bool sample_aperature = true);
-	uint generate_lambda(const glm::uvec2& pixel_pos, RandomNumberGenerator& rng, float& pdf);
+	Ray generate_ray(const glm::uvec2& pixel_pos, RandomNumberGenerator* rng = nullptr, bool sample_aperature = false);
+	uint generate_lambda(RandomNumberGenerator& rng, float& pdf);
+	uint generate_lambda(RandomNumberGenerator& rng);
 
-	glm::vec3 linear_sensor_response(float randiance, uint lambda);
-	glm::vec3 tonemap_sensor_response(const glm::vec3& sensor_response);
+	void get_frustum(glm::vec3 f[4])
+	{
+		glm::vec3 c[4];
+		c[0] = glm::normalize(generate_ray({0u, 0u}).d);
+		c[2] = glm::normalize(generate_ray({0u, res.y}).d);
+		c[3] = glm::normalize(generate_ray(res).d);
+		c[1] = glm::normalize(generate_ray({res.x, 0u}).d);
+		f[0] = glm::cross(c[0], c[1]);
+		f[1] = glm::cross(c[1], c[2]);
+		f[2] = glm::cross(c[2], c[3]);
+		f[3] = glm::cross(c[3], c[0]);
+	}
+
+
+	glm::vec3 sensor_response(float randiance, uint lambda);
+	glm::vec3 sensor_response(const glm::vec3& rgb);
+	glm::vec3 tonemap(const glm::vec3& rgb);
 
 	void denoise_sensor();
 	void copy_pixel(uint index, uint8_t* target);

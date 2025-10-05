@@ -34,22 +34,33 @@ static const glm::mat3 lrgb_to_xyz_mat = glm::mat3(
 	glm::vec3(0.180423f, 0.072169f, 0.950227f)
 );
 
-inline glm::vec3 xyz_to_lrgb(const glm::vec3& xyz)
+inline glm::vec3 xyz_to_rgb(const glm::vec3& xyz)
 {
 	return xyz_to_lrgb_mat * xyz;
 }
 
-inline glm::vec3 lrgb_to_xyz(const glm::vec3& lrgb)
+inline glm::vec3 rgb_to_xyz(const glm::vec3& rgb)
 {
-	return lrgb_to_xyz_mat * lrgb;
+	return lrgb_to_xyz_mat * rgb;
 }
 
-inline glm::vec3 lrgb_to_srgb(const glm::vec3& lrgb)
+inline glm::vec3 linear_to_gamma(const glm::vec3& rgb)
 {
-	return glm::pow(lrgb, glm::vec3(1.0f/2.2f));
+	return glm::pow(rgb, glm::vec3(1.0f/2.2f));
 }
 
-inline glm::vec3 srgb_to_lrgb(const glm::vec3& srgb)
+inline glm::vec3 gamma_to_linear(const glm::vec3& srgb)
 {
 	return glm::pow(srgb, glm::vec3(2.2f));
+}
+
+inline float luminance(const glm::vec3& rgb)
+{
+	return rgb.r * 0.3333f + rgb.g * 0.3333f + rgb.b * 0.3333f;
+}
+
+inline float radiance(const glm::vec3& rgb, uint lambda)
+{
+	if(lambda == 0) return luminance(rgb);
+	return glm::dot(bias_rgb[lambda], rgb) * d65[lambda];
 }

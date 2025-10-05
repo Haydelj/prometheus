@@ -299,7 +299,7 @@ bool Mesh::load_obj(const char* file_path)
 	printf("Loaded: %s \n", file_path);
 	return true;
 }
-BVH2::BuildObject Mesh::get_build_object(uint index)
+BVH2::BuildObject Mesh::get_build_object(uint index) const
 {
 	Triangle triangle({ vertices[vertex_indices[index][0]], vertices[vertex_indices[index][1]], vertices[vertex_indices[index][2]] });
 	BVH2::BuildObject build_object;
@@ -311,14 +311,11 @@ BVH2::BuildObject Mesh::get_build_object(uint index)
 
 void Mesh::reorder(std::vector<BVH2::BuildObject>& ordered_build_objects)
 {
-	assert(ordered_build_objects.size() == vertex_indices.size());
 	std::vector<glm::uvec3> tmp_vrt_inds(vertex_indices);
 	std::vector<glm::uvec3> tmp_nrml_inds(normal_indices);
 	std::vector<glm::uvec3> tmp_txcd_inds(tex_coord_indices);
 	std::vector<glm::uvec3> tmp_tang_inds(tangent_indices);
 	std::vector<uint>       tmp_mat_inds(material_indices);
-
-
 	for (uint32_t i = 0; i < ordered_build_objects.size(); ++i)
 	{
 		vertex_indices[i]    = tmp_vrt_inds [ordered_build_objects[i].index];
