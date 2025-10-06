@@ -24,10 +24,10 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 	nodes = cwbvh.nodes;
 
 	volume_materials.resize(16);
-	volume.density = 0.01f;
+	volume.density = 0.03f;
 	volume.id = 0xfffffff0;
 	volume_materials[0].model = MEI;
-	volume_materials[0].anisotropy = 0.85f;
+	volume_materials[0].anisotropy = 0.9f;
 	volume_materials[0].albedo = glm::vec3(1.0f);
 }
 
@@ -144,6 +144,13 @@ EVMap::EVMap(const std::string& file_path) : _map(file_path)
 		_pdf[i] /= pdf_sum;
 		_pdf[i] *= _pdf.size();
 	}
+	valid = true;
+}
+
+EVMap::EVMap(const glm::vec3& color) : _map(color)
+{
+	_cdf.push_back(1.0f);
+	_pdf.push_back(1.0f);
 	valid = true;
 }
 
@@ -304,12 +311,7 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 
 	std::unordered_map<std::string, uint> texture_index_map;
 	std::unordered_map<std::string, uint> material_index_map;
-
-	texture_index_map[to_string(glm::vec3(0.0f))] = 0;
-	textures.push_back(LDRTexture(glm::vec3(0.0f)));
-
-	texture_index_map[to_string(glm::vec3(1.0f))] = 1;
-	textures.push_back(LDRTexture(glm::vec3(1.0f)));
+	textures.reserve(64);
 
 	size_t index = 0;
 	size_t line_number = 0;
@@ -583,7 +585,7 @@ Interaction Scene::get_interaction(const Ray& ray, const Hit& hit)
 			if(material.use_mm) interaction.metalness = textures[material.mm_index].sample(uv)[0];
 			interaction.ior_o = 1.0f;
 			interaction.ior_i = material.ior;
-			interaction.roughness = std::max(0.01f, interaction.roughness);
+			interaction.roughness = glm::mix(0.04f, 1.0f, interaction.roughness);
 			if(!hit.ff) std::swap(interaction.ior_o, interaction.ior_i);
 		}
 		else

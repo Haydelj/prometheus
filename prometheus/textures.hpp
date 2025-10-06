@@ -5,7 +5,7 @@
 class LDRTexture
 {
 private:
-	struct alignas(4) _Pixel
+	struct alignas(4) Texel
 	{
 		uint8_t r;
 		uint8_t g;
@@ -13,18 +13,18 @@ private:
 		uint8_t a;
 	};
 
-	_Pixel* _pixels;
-	int _width;
-	int _height;
-	bool _srgb;
+	Texel* _pixels{nullptr};
+	int _width{0};
+	int _height{0};
+	bool _use_gamma{false};
 
-	inline glm::vec3 read(const glm::ivec2& iuv) const
+	glm::vec3 read(const glm::ivec2& iuv) const
 	{
 		uint i = iuv.y * _width + iuv.x;
 		return glm::vec3(_pixels[i].r, _pixels[i].g, _pixels[i].b) * (1.0f / 255.0f);
 	}
 
-	inline glm::ivec2 get_nearest(const glm::vec2& uv) const
+	glm::ivec2 get_nearest(const glm::vec2& uv) const
 	{
 		glm::ivec2 mv = glm::ivec2(_width, _height);
 		glm::ivec2 iuv = glm::ivec2(uv) + mv;
@@ -32,55 +32,36 @@ private:
 		return  iuv;
 	}
 
-	inline glm::vec3 read_nearest(const glm::vec2& uv) const
+	glm::vec3 read_nearest(const glm::vec2& uv) const
 	{
 		glm::vec3 v = read(get_nearest(uv));
-		if (_srgb) v = gamma_to_linear(v);
+		if (_use_gamma) v = gamma_to_linear(v);
 		return v;
 	}
 
 public:
-	LDRTexture(const LDRTexture& other)
-	{
-		_width = other._width;
-		_height = other._height;
-		_srgb = other._srgb;
-		_pixels = _new _Pixel[_width * _height];
-		for(int i = 0; i < _width * _height; ++i)
-		{
-			_pixels[i] = other._pixels[i];
-		}
-	}
-
-	LDRTexture(std::string filename, bool srgb = false) : _srgb(srgb)
+	LDRTexture(std::string filename, bool srgb = false) : _use_gamma(srgb)
 	{
 		printf("Loading: %s\r", filename.c_str());
 		int comp;
 		stbi_set_flip_vertically_on_load(true);
-		_pixels = (_Pixel*)stbi_load(filename.c_str(), &_width, &_height, &comp, STBI_rgb_alpha);
-		printf("Loaded: %s \n", filename.c_str());
+		_pixels = (Texel*)stbi_load(filename.c_str(), &_width, &_height, &comp, STBI_rgb_alpha);
+		if(_pixels) printf("Loaded: %s \n", filename.c_str());
+		else        printf("Failed: %s \n", filename.c_str());
 	}
 
-	LDRTexture(float value, bool srgb = false) : _srgb(srgb)
+	LDRTexture(const LDRTexture& other)
 	{
-		_pixels = _new _Pixel[1];
-		_width =_height = 1;
-		_pixels[0].r = _pixels[0].g = _pixels[0].b = _pixels[0].a = (uint8_t)(value * 255.0f + 0.5f);
-	}
-
-	LDRTexture(glm::vec3 value, bool srgb = false) : _srgb(srgb)
-	{
-		_pixels = _new _Pixel[1];
-		_width = _height = 1;
-		_pixels[0].r = (uint8_t)(value[0] * 255.0f + 0.5f);
-		_pixels[0].g = (uint8_t)(value[1] * 255.0f + 0.5f);
-		_pixels[0].b = (uint8_t)(value[2] * 255.0f + 0.5f);
-		_pixels[0].a = 255;
+		_width = other._width;
+		_height = other._height;
+		_use_gamma = other._use_gamma;
+		_pixels = (Texel*)malloc(sizeof(Texel) * _width * _height);
+		std::memcpy(_pixels, other._pixels, sizeof(Texel) * _width * _height);
 	}
 
 	~LDRTexture()
 	{
-		stbi_image_free(_pixels);
+		free(_pixels);
 	}
 
 	glm::vec3 sample(const glm::vec2& uv) const
@@ -115,13 +96,13 @@ public:
 	int _width;
 	int _height;
 
-	inline glm::vec3 read(const glm::ivec2& iuv) const
+	glm::vec3 read(const glm::ivec2& iuv) const
 	{
 		int i = iuv.y * _width + iuv.x;
 		return glm::vec3(_pixels[i].r, _pixels[i].g, _pixels[i].b);// *(1.0f / 255.0f);
 	}
 
-	inline glm::ivec2 get_nearest(const glm::vec2& uv) const
+	glm::ivec2 get_nearest(const glm::vec2& uv) const
 	{
 		glm::ivec2 mv = glm::ivec2(_width, _height);
 		glm::ivec2 iuv = glm::ivec2(uv) + mv;
@@ -129,32 +110,32 @@ public:
 		return  iuv;
 	}
 
-	inline glm::vec3 read_nearest(const glm::vec2& uv) const
+	glm::vec3 read_nearest(const glm::vec2& uv) const
 	{
 		return read(get_nearest(uv));
 	}
 
 	HDRTexture(glm::vec3 value)
 	{
-		_pixels = _new Pixel[1];
+		_pixels = (Pixel*)malloc(sizeof(Pixel));
 		_width = _height = 1;
-		_pixels[0].r = (uint8_t)(value[0] * 255.0f + 0.5f);
-		_pixels[0].g = (uint8_t)(value[1] * 255.0f + 0.5f);
-		_pixels[0].b = (uint8_t)(value[2] * 255.0f + 0.5f);
+		_pixels[0].r = value[0];
+		_pixels[0].g = value[1];
+		_pixels[0].b = value[2];
 	}
 
 	HDRTexture(std::string filename)
 	{
-		std::cout << "Loading: " << filename << "\r";
-		int comp;
-		stbi_set_flip_vertically_on_load(true);
+		printf("Loading: %s\r", filename.c_str());
+		int comp; stbi_set_flip_vertically_on_load(true);
 		_pixels = (Pixel*)stbi_loadf(filename.c_str(), &_width, &_height, &comp, STBI_rgb);
-		if (_pixels) std::cout << "Loaded: " << filename << "\n";
+		if(_pixels) printf("Loaded: %s \n", filename.c_str());
+		else        printf("Failed: %s \n", filename.c_str());
 	}
 
 	~HDRTexture()
 	{
-		delete[] _pixels;
+		free(_pixels);
 	}
 
 	glm::vec3 sample(const glm::vec2& uv) const

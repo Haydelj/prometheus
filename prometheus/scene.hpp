@@ -73,6 +73,7 @@ private:
 
 public:
 	EVMap(const std::string& file_name);
+	EVMap(const glm::vec3& color);
 	Sample sample(RandomNumberGenerator& rng) const;
 	Sample sample(const glm::vec3& wi) const;
 };

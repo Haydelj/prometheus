@@ -9,12 +9,13 @@ class Volume
 {
 public:
 	float density;
+	float max_depth{20.0f};
 	uint id;
 
 	float attenuation(float t) const
 	{
-		const float cap = std::exp(-20.0f * density);
-		return std::min(cap, std::exp(-t * density));
+		t = std::min(t, max_depth);
+		return std::exp(-t * density);
 	}
 
 	bool intersect(const Ray& ray, Hit& hit, RandomNumberGenerator& rng) const
@@ -23,8 +24,7 @@ public:
 
 #if 1
 		float t_volume = -std::logf(rng.randf()) / density;
-		if (t_volume > hit.t) return false;
-		if(t_volume > 20.0f) return false;
+		if (t_volume > hit.t || t_volume > max_depth) return false;
 
 		hit.t = t_volume;
 		hit.id = id;

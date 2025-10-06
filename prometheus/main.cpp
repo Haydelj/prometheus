@@ -2,7 +2,7 @@
 
 #include "path-tracer.hpp"
 
-uint final_samples_per_pixel = 64;
+uint final_samples_per_pixel = 1;
 uint preview_samples_per_pixel = 1;
 uint max_path_depth = 16;
 
@@ -18,14 +18,13 @@ const uint interactive_size = final_size / 16;
 const uint interactive_width  = static_cast<uint>(sqrt(interactive_size * aspect_width / aspect_height) / 16 + 0.5f) * 16;
 const uint interactive_height = static_cast<uint>((interactive_width * aspect_height / aspect_width) / 16 + 0.5f) * 16;
 
-bool full_res{false};
-const float squeeze = 1.0f;
-
-Scene scene("./res/", "porsche964.obj", "./res/textures/", "./res/textures/kloofendal_48d_partly_cloudy_puresky_4k.hdr");
-//Scene scene("./res/", "s-91x-pegasus.obj", "./res/textures/", "./res/textures/lilienstein_4k.hdr");
+//Scene scene("./res/", "porsche964.obj", "./res/textures/", "./res/textures/kloofendal_48d_partly_cloudy_puresky_4k.hdr");
+Scene scene("./res/", "v8.obj", "./res/textures/");
+//Scene scene("./res/", "s-91x-pegasus.obj", "./res/textures/");
 //Scene scene("./res/", "spacesuite.obj", "./res/textures/");
 //Scene scene("./res/", "cornell-scene.obj", "./res/textures/");
-Camera camera({interactive_width, interactive_height}, {aspect_width <= aspect_height ? sensor_size :  sensor_size * aspect_width / aspect_height,  aspect_height <= aspect_width ? sensor_size : sensor_size * aspect_height / aspect_width }, 50.0f, 1.4f, squeeze);
+//Scene scene("./res/", "cards.obj", "./res/textures/");
+Camera camera({interactive_width, interactive_height}, {aspect_width <= aspect_height ? sensor_size :  sensor_size * aspect_width / aspect_height,  aspect_height <= aspect_width ? sensor_size : sensor_size * aspect_height / aspect_width }, 50.0f, 1.4f);
 PathTracer path_tracer(&scene, &camera);
 
 float camera_rotation = 0.0f;
@@ -36,9 +35,9 @@ float camera_rotation_delta = 0.0f;
 float camera_inclination_delta= 0.0f;
 
 float camera_focal_length = 50.0f;
-float camera_iso = 100.0f;
+float exp_comp = 0.0f;
 int camera_aperature_index = 6;
-glm::vec3 camera_position(0.0f, 0.8f, 5.0f);
+glm::vec3 camera_position(0.0f, 0.0f, 2.0f);
 glm::vec3 up(0.0f, 1.0f, 0.0f);
 
 bool focus = false;
@@ -119,10 +118,6 @@ void key_down(unsigned char key, int x, int y)
 	{
 		interactive_mode = (interactive_mode + 1) % PathTracer::NUM_MODES;
 	}
-	if(key == 'f')
-	{
-		full_res = !full_res;
-	}
 	if(key == 'n')
 	{
 		path_tracer.use_nee = !path_tracer.use_nee;
@@ -157,7 +152,7 @@ void mouse_input(int button, int state, int x, int y)
 		{
 			Ray ray;
 			if(focus) ray = camera.generate_ray({interactive_width / 2, interactive_height / 2});
-			else      ray = camera.generate_ray({x / squeeze, y});
+			else      ray = camera.generate_ray({x, y});
 			Hit hit; hit.t = ray.t_max;
 			scene.intersect(ray, hit);
 			camera_focal_distance = hit.t;
@@ -198,7 +193,7 @@ void mouse_wheel(int button, int dir, int x, int y)
 	}
 	else if(key_states['e'])
 	{
-		camera_iso += camera_iso * dir * 0.1f;
+		exp_comp += 0.333333f * dir;
 	}
 	else if (key_states['q'])
 	{
@@ -252,9 +247,9 @@ void draw()
 		camera.look_at(camera_position, camera_position + camera_direction * camera_focal_distance, up);
 		camera.set_aperature(powf(2.0f, camera_aperature_index * 0.5f));
 		camera.set_focal_length(camera_focal_length);
-		camera.set_iso(camera_iso);
+		camera.set_exp(exp_comp);
 
-		path_tracer.max_bounces = 2;
+		path_tracer.max_bounces = 4;
 		path_tracer.samples_per_pixel = 1;
 
 		auto trace_start = std::chrono::high_resolution_clock::now();
@@ -265,7 +260,10 @@ void draw()
 		path_tracer.frames_accumulated++;
 		
 		char buffer[2048];
-		sprintf_s(buffer, "[ %0.0fmm | f%0.2f | %0.1fMp | %dspp ][ %df | %0.2ffps | %0.2fms ]", camera_focal_length, powf(2.0f, camera_aperature_index * 0.5f), static_cast<float>(full_res ? final_size : interactive_size) / (1 << 20), final_samples_per_pixel, path_tracer.frames_accumulated, 1.0f / frame_seconds, trace_seconds * 1000.0f);
+		sprintf_s(buffer, "[ %0.0fmm | f%0.1f | 1/%0.0fs | ISO %0.0f | %+0.1f ]    [ %s | %ds | %db ]    [ %df | %0.2ffps | %0.2fms ]", 
+			camera_focal_length, powf(2.0f, camera_aperature_index * 0.5f), 1.0f / camera.shutter, camera.iso, exp_comp,
+			path_tracer.use_nee ? "MIS" : "PT", final_samples_per_pixel, max_path_depth,
+			path_tracer.frames_accumulated, 1.0f / frame_seconds, trace_seconds * 1000.0f);
 		glutSetWindowTitle(buffer);
 	}
 	else if(render_state == PREVIEW)
@@ -274,7 +272,7 @@ void draw()
 		path_tracer.max_bounces = max_path_depth;
 		path_tracer.samples_per_pixel = final_samples_per_pixel;
 
-		if(full_res) camera.set_sensor_res({final_width, final_height});
+		camera.set_sensor_res({final_width, final_height});
 		path_tracer.render(PathTracer::CAST, frame_buffer);
 		
 		frame_start = std::chrono::high_resolution_clock::now();
@@ -303,14 +301,26 @@ void draw()
 
 		char buffer[2048];
 		float progress = (float)path_tracer.tiles_rendered * PathTracer::Tile::SIZE / camera.res.x / camera.res.y;
-		sprintf_s(buffer, "Progress: %.2f%%", 100.0f * progress );
+		sprintf_s(buffer, "[ %0.0fmm | f%0.1f | 1/%0.0fs | ISO %0.0f | %+0.1f ]    [ %s | %ds | %db ]    [ %0.2f%% ]",
+			camera_focal_length, powf(2.0f, camera_aperature_index * 0.5f), 1.0f / camera.shutter, camera.iso, exp_comp,
+			path_tracer.use_nee ? "MIS" : "PT", final_samples_per_pixel, max_path_depth,
+			100.0f * progress);
 		glutSetWindowTitle(buffer);
+
+		std::this_thread::sleep_for(std::chrono::milliseconds(32));
 	}
 	else if(render_state == COMPLETE)
 	{
-		glutSetWindowTitle("Complete!");
-		camera.set_iso(camera_iso);
+		camera.set_exp(exp_comp);
 		camera.copy_frame_buffer(frame_buffer);
+
+		char buffer[2048];
+		float progress = (float)path_tracer.tiles_rendered * PathTracer::Tile::SIZE / camera.res.x / camera.res.y;
+		sprintf_s(buffer, "[ %0.0fmm | f%0.1f | 1/%0.0fs | ISO %0.0f | %+0.1f ]    [ %s | %ds | %db ]    [ %0.2f%% ]",
+			camera_focal_length, powf(2.0f, camera_aperature_index * 0.5f), 1.0f / camera.shutter, camera.iso, exp_comp,
+			path_tracer.use_nee ? "MIS" : "PT", final_samples_per_pixel, max_path_depth,
+			100.0f);
+		glutSetWindowTitle(buffer);
 	}
 	display_framebuffer();
 }
@@ -371,7 +381,7 @@ int main(int argc, char* argv[])
 		glutInit(&argc, argv);
 		glutSetOption(GLUT_ACTION_ON_WINDOW_CLOSE, GLUT_ACTION_GLUTMAINLOOP_RETURNS);
 		glutInitDisplayMode(GLUT_RGBA | GLUT_DOUBLE);
-		glutInitWindowSize(interactive_width * squeeze, interactive_height);
+		glutInitWindowSize(interactive_width, interactive_height);
 		glutCreateWindow("Prometheus");
 
 		glViewport(0, 0, interactive_width, interactive_height);
@@ -411,7 +421,7 @@ int main(int argc, char* argv[])
 		camera.look_at(camera_position, camera_position + camera_direction * camera_focal_distance, up);
 		camera.set_aperature(powf(2.0f, camera_aperature_index * 0.5f));
 		camera.set_focal_length(camera_focal_length);
-		camera.set_iso(camera_iso);
+		camera.set_exp(exp_comp);
 		camera.set_sensor_res({final_width, final_height});
 
 		auto start = std::chrono::high_resolution_clock::now();

@@ -12,10 +12,13 @@ public:
 	glm::uvec2 res;
 	std::vector<glm::vec3> sensor_response_buffer;
 	std::vector<glm::vec3> albedo_buffer;
-	float iso;
+	float exp{1.0f};
+	float iso{100.0f};
+	float shutter{1.0e-3f};
+	float aperture{1.0f};
 
 private:
-	float _focal_depth, _inv_focal_depth, _focal_length, _aperture_stops, _squeeze;
+	float _focal_depth, _inv_focal_depth, _focal_length;
 	glm::vec2 _effective_aperture_size, _focal_plane_size;
 	glm::vec3 _position, _x, _y, _z;
 	bool _clamped_sensor_response;
@@ -24,23 +27,25 @@ private:
 	std::vector<float> _lambda_pdf;
 
 	OIDNDevice _device;
-	OIDNFilter _filter; // generic ray tracing filter
-	OIDNFilter _albedo_filter;
+	OIDNFilter _filter;
 
 public:
-	Camera(glm::uvec2 sensor_res, glm::vec2 sensor_size, float focal_length, float aperture_stops, float squeeze);
+	Camera(glm::uvec2 sensor_res, glm::vec2 sensor_size, float focal_length, float aperture_stops);
 
 	void look_at(const glm::vec3& position, const glm::vec3& target, const glm::vec3& up);
 	void set_focal_length(float focal_length);
 	void set_aperature(float aperture_stops);
-	void set_iso(float iso) { iso = iso; }
+	void set_exp(float exp) { 
+		this->exp = powf(2.0f, exp); 
+		shutter = 0.1f * this->exp * (aperture * aperture) / iso;
+	}
 	void set_sensor_res(const glm::uvec2& sensor_res) { 
 		this->res = sensor_res; 
 		sensor_response_buffer.resize(sensor_res.x * sensor_res.y);
 		albedo_buffer.resize(sensor_res.x * sensor_res.y); 
 	}
 
-	Ray generate_ray(const glm::uvec2& pixel_pos, RandomNumberGenerator* rng = nullptr, bool sample_aperature = false);
+	Ray generate_ray(const glm::uvec2& pixel_pos, RandomNumberGenerator* rng = nullptr, bool sample_pxiel = true, bool sample_aperature = true);
 	uint generate_lambda(RandomNumberGenerator& rng, float& pdf);
 	uint generate_lambda(RandomNumberGenerator& rng);
 
