@@ -56,7 +56,7 @@ inline glm::vec3 gamma_to_linear(const glm::vec3& srgb)
 
 inline float luminance(const glm::vec3& rgb)
 {
-	return rgb.r * 0.3333f + rgb.g * 0.3333f + rgb.b * 0.3333f;
+	return rgb.r * 0.333333f + rgb.g * 0.333333f + rgb.b * 0.333333f;
 }
 
 inline float radiance(const glm::vec3& rgb, uint lambda)

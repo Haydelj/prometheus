@@ -384,7 +384,7 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 			if(surface_materials.back().model == EMISIVE) break;
 			switch(model)
 			{
-			case 1:
+			case 1: //diffuse
 				surface_materials.back().model = LAMBERTIAN;
 				break;
 			case 2: //dielectric
@@ -396,11 +396,13 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 				surface_materials.back().model = MICROFACET;
 				if(!surface_materials.back().use_mm)
 					surface_materials.back().metalness = 1.0f;
-			case 4: //transparent
-				//surface_materials.back().model = MICROFACET_VOLUME;
+				break;
+			case 4: //glass
+				surface_materials.back().model = GLASS;
 				break;
 			default:
 				surface_materials.back().model = LAMBERTIAN;
+				break;
 			}
 			break;
 		}
@@ -539,8 +541,6 @@ Interaction Scene::get_interaction(const Ray& ray, const Hit& hit)
 	Interaction interaction;
 	if (hit.id < 0xfffffff0)
 	{
-		interaction.gn = hit.gn;
-
 		glm::vec3 bc(hit.bc[0], hit.bc[1], 1.0f - hit.bc[0] - hit.bc[1]);
 
 		uint mi = mesh.material_indices[hit.id];
@@ -585,7 +585,14 @@ Interaction Scene::get_interaction(const Ray& ray, const Hit& hit)
 			if(material.use_mm) interaction.metalness = textures[material.mm_index].sample(uv)[0];
 			interaction.ior_o = 1.0f;
 			interaction.ior_i = material.ior;
-			interaction.roughness = glm::mix(0.04f, 1.0f, interaction.roughness);
+			interaction.roughness = glm::mix(0.01f, 1.0f, interaction.roughness);
+			if(!hit.ff) std::swap(interaction.ior_o, interaction.ior_i);
+		}
+		else if(interaction.type == GLASS)
+		{
+			interaction.color = glm::vec3(0.0f);
+			interaction.ior_o = 1.0f;
+			interaction.ior_i = material.ior;
 			if(!hit.ff) std::swap(interaction.ior_o, interaction.ior_i);
 		}
 		else

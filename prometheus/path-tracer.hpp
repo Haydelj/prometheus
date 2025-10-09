@@ -5,6 +5,14 @@
 #include "camera.hpp"
 #include "tbb/tbb.h"
 
+const static std::string mode_name[] =
+{
+	"CAST",
+	"PT",
+	"BPT",
+	"RIS",
+	"ReSTIR",
+};
 
 class PathTracer
 {
@@ -12,9 +20,11 @@ public:
 	enum Mode
 	{
 		CAST,
-		TRACE,
-		NUM_MODES,
+		PT,
+		BPT,
+		RIS,
 		RESTIR,
+		NUM_MODES,
 	};
 
 	struct Tile
@@ -31,7 +41,6 @@ public:
 	std::atomic_uint64_t rays_traced{0};
 	uint frames_accumulated{0};
 
-	bool use_nee{false};
 	uint samples_per_pixel{16};
 	uint max_bounces{16};
 
@@ -73,7 +82,6 @@ public:
 private:
 	Scene* _scene;
 	Camera* _camera;
-	glm::vec3 _frustrum[4];
 
 public:
 	PathTracer(Scene* scene, Camera* camera);
@@ -83,6 +91,6 @@ public:
 
 private:
 	void _ray_cast(uint8_t* frame_buffer, uint x, uint y);
-	void _restir(uint8_t* frame_buffer, uint x, uint y, MeshLight::Sample* samples);
-	void _path_trace(uint8_t* frame_buffer, uint x, uint y);
+	void _restir(uint8_t* frame_buffer, uint x, uint y, bool use_restir, MeshLight::Sample* samples);
+	void _path_trace(uint8_t* frame_buffer, uint x, uint y, bool use_nee);
 };

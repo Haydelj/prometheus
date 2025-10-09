@@ -19,8 +19,6 @@ public:
 		glm::vec3 gn{0.0f};
 		float pdf{0.0f};
 		uint node_id{~0u};
-
-		float radiance(uint lambda) { return ::radiance(color, lambda); }
 		glm::vec3 radiance() { return color; }
 	};
 
@@ -29,8 +27,6 @@ public:
 		glm::vec3 color{0.0f};
 		float pdf{0.0f};
 		uint node_id{~0u};
-
-		float radiance(uint lambda) { return ::radiance(color, lambda); }
 		glm::vec3 radiance() { return color; }
 	};
 

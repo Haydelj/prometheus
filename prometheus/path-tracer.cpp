@@ -19,78 +19,48 @@ void PathTracer::render(uint mode, uint8_t* frame_buffer)
 	const uint num_tiles = num_tiles_x * num_tiles_y;
 
 	rays_traced = 0;
+	tiles_rendered = 0;
 
-	if(mode == CAST)
+	tbb::parallel_for(tbb::blocked_range<int>::blocked_range(0, num_tiles), [&](tbb::blocked_range<int> r)
 	{
-		tbb::parallel_for(tbb::blocked_range<int>::blocked_range(0, num_tiles), [&](tbb::blocked_range<int> r)
+		for(uint tile_index = r.begin(); tile_index < r.end(); ++tile_index)
 		{
-			for(uint tile_index = r.begin(); tile_index < r.end(); ++tile_index)
-			{
-				Tile tile;
-				tile.x = tile_index / num_tiles_y;
-				tile.y = tile_index % num_tiles_y;
-				tile.x *= Tile::WIDTH;
-				tile.y *= Tile::HEIGHT;
+			Tile tile;
+			tile.x = tile_index / num_tiles_y;
+			tile.y = tile_index % num_tiles_y;
+			tile.x *= Tile::WIDTH;
+			tile.y *= Tile::HEIGHT;
 
+			if(mode == CAST)
+			{
 				for(uint yo = 0; yo < Tile::HEIGHT; ++yo)
 					for(uint xo = 0; xo < Tile::WIDTH; ++xo)
 						_ray_cast(frame_buffer, tile.x + xo, tile.y + yo);
 			}
-		});
-	}
-	else if(mode == RESTIR)
-	{
-		const G* tmp = g_buffer1;
-		g_buffer1 = g_buffer0;
-		g_buffer0 = (G*)tmp;
-
-		RandomNumberGenerator rng(frames_accumulated);
-		tbb::parallel_for(tbb::blocked_range<int>::blocked_range(0, num_tiles), [&](tbb::blocked_range<int> r)
-		{
-			MeshLight::Sample samples[64];
-			for(uint i = 0; i < 64; ++i)
-				samples[i] = _scene->mesh_light.sample(rng);
-
-			for(uint tile_index = r.begin(); tile_index < r.end(); ++tile_index)
+			else if(mode == RIS || mode == RESTIR)
 			{
-				Tile tile;
-				tile.x = tile_index / num_tiles_y;
-				tile.y = tile_index % num_tiles_y;
-				tile.x *= Tile::WIDTH;
-				tile.y *= Tile::HEIGHT;
 				for(uint yo = 0; yo < Tile::HEIGHT; ++yo)
 					for(uint xo = 0; xo < Tile::WIDTH; ++xo)
-						_restir(frame_buffer, tile.x + xo, tile.y + yo, samples);
+						_restir(frame_buffer, tile.x + xo, tile.y + yo, mode == RESTIR, nullptr);
 			}
-		});
-
-		_camera->get_frustum(_frustrum);
-	}
-	else if(mode == TRACE)
-	{
-		tiles_rendered = 0;
-		tbb::parallel_for(tbb::blocked_range<int>::blocked_range(0, num_tiles), [&](tbb::blocked_range<int> r)
-		{
-			for(uint tile_index = r.begin(); tile_index < r.end(); ++tile_index)
+			else if(mode == PT || mode == BPT)
 			{
-				Tile tile;
-				tile.x = tile_index / num_tiles_y;
-				tile.y = tile_index % num_tiles_y;
-				tile.x *= Tile::WIDTH;
-				tile.y *= Tile::HEIGHT;
 				for(uint yo = 0; yo < Tile::HEIGHT; ++yo)
 					for(uint xo = 0; xo < Tile::WIDTH; ++xo)
-						_path_trace(frame_buffer, tile.x + xo, tile.y + yo);
-
-				tiles_rendered++;
+						_path_trace(frame_buffer, tile.x + xo, tile.y + yo, mode == BPT);
 			}
-		});
-	}
+
+			tiles_rendered++;
+		}
+	});
+
+	frames_accumulated++;
 }
 
 
 static inline float balance_heuristic(float pdf0, float pdf1, uint m0 = 1, uint m1 = 1)
 {
+	if(pdf0 == INFINITY) return 1.0f;
 	float n = pdf0;
 	float d = m0 * pdf0 + m1 * pdf1;
 	if(d <= 0.0f) return 0.0f;
@@ -140,10 +110,11 @@ void PathTracer::_ray_cast(uint8_t* frame_buffer, uint x, uint y)
 	copy_pixel(camera.tonemap(color), &frame_buffer[index * 4]);
 }
 
-void PathTracer::_restir(uint8_t* frame_buffer, uint x, uint y, MeshLight::Sample* samples)
+void PathTracer::_restir(uint8_t* frame_buffer, uint x, uint y, bool use_restir, MeshLight::Sample* samples)
 {
 	Camera& camera = *_camera;
 	Scene& scene = *_scene;
+	const Volume& volume = scene.volume;
 
 	uint index = x + y * camera.res.x;
 	RandomNumberGenerator rng(index + frames_accumulated * 27644437);
@@ -153,6 +124,7 @@ void PathTracer::_restir(uint8_t* frame_buffer, uint x, uint y, MeshLight::Sampl
 	Hit hit(ray);
 
 	bool intersected = scene.intersect(ray, hit);
+	intersected = volume.intersect(ray, hit, rng) || intersected;
 
 	glm::vec3 radiance(0.0f);
 	if(intersected)
@@ -164,7 +136,7 @@ void PathTracer::_restir(uint8_t* frame_buffer, uint x, uint y, MeshLight::Sampl
 			glm::vec3 wo = -ray.d;
 
 			constexpr uint m_brdf = 1;
-			constexpr uint m_lights = 1;
+			constexpr uint m_lights = 4;
 			constexpr uint m_spatial = 0;
 			constexpr uint  c_cap = 16;
 
@@ -175,37 +147,38 @@ void PathTracer::_restir(uint8_t* frame_buffer, uint x, uint y, MeshLight::Sampl
 			//Generate initial brdf candidates
 			for(uint i = 0; i < m_brdf; ++i)
 			{
+				Interaction::Sample s = interaction.sample(wo, rng);
+
 				Sample xi;
-				glm::vec3 wi = interaction.sample(wo, rng);
 
 				Hit h;
-				light.intersect(Ray(p, wi), h);
-				xi.p = p + h.t * wi;
+				light.intersect(Ray(p, s.wi), h);
+				xi.p = p + h.t * s.wi;
 
 				MeshLight::Light l = light.light(h);
-				float p_hat = l.radiance(0) * interaction.reflectance(wo, wi, 0);
+				float p_hat = luminance(l.radiance() * s.refl_pdf);
 				if(p_hat == 0.0f) continue;
 
-				float pdf0 = interaction.pdf(wo, wi);
-				float pdf1 = l.pdf * (h.t * h.t) / abs(glm::dot(h.gn, wi));
+				float pdf0 = s.pdf;
+				float pdf1 = l.pdf * (h.t * h.t) / abs(glm::dot(h.gn, s.wi));
 				float m = balance_heuristic(pdf0, pdf1, m_brdf, m_lights);
-				float w = m * p_hat / pdf0;
+				float w = m * p_hat;
 				if(w == INFINITY) __debugbreak();
 				if(r0.add_sample(xi, w, rng))
-					p_hat_p0_s0 = p_hat;
+					p_hat_p0_s0 = p_hat * s.pdf;
 			}
 
 			//Generate initial light candidates
 			for(uint i = 0; i < m_lights; ++i)
 			{
 				MeshLight::Sample s = light.sample(rng);
-				//MeshLight::Sample s = samples[rng.randi() & 0x3f];
+				//MeshLight::Sample s = samples[rng.randi() & 0xff];
 
 				Sample xi;
 				xi.p = s.p;
 				glm::vec3 wi = glm::normalize(s.p - p);
 
-				float p_hat = s.radiance(0) * interaction.reflectance(wo, wi, 0);
+				float p_hat = luminance(s.radiance() * interaction.reflectance(wo, wi));
 				if(p_hat == 0.0f) continue;
 
 				float pdf0 = s.pdf * glm::length2(s.p - p) / abs(glm::dot(s.gn, wi));
@@ -218,7 +191,7 @@ void PathTracer::_restir(uint8_t* frame_buffer, uint x, uint y, MeshLight::Sampl
 
 			r0.c = 1;
 			
-			if(use_nee)
+			if(use_restir)
 			{
 				//Visibility pass
 				if(r0.w_sum > 0.0f)
@@ -247,7 +220,7 @@ void PathTracer::_restir(uint8_t* frame_buffer, uint x, uint y, MeshLight::Sampl
 					light.intersect(Ray(p1, wi_p1_s1), h_p1_s1);
 
 					float p_hat_p1_s0 = p_hat_p0_s0;
-					float p_hat_p1_s1 = light.light(h_p1_s1).radiance(0) * interaction.reflectance(wo, wi_p1_s1, 0);
+					float p_hat_p1_s1 = luminance(light.light(h_p1_s1).radiance() * interaction.reflectance(wo, wi_p1_s1));
 					float p_hat_p0_s1 = p_hat_p1_s1;
 
 					float m0 = balance_heuristic(p_hat_p0_s0 * r0.c, p_hat_p1_s0 * r1.c);
@@ -313,10 +286,9 @@ void PathTracer::_restir(uint8_t* frame_buffer, uint x, uint y, MeshLight::Sampl
 					r0.y.W = (1.0f / p_hat_p0_s0) * r0.w_sum;
 					radiance += r0.y.W * light.light(h).radiance() * interaction.reflectance(wo, wi);
 				}
-				else r0 = Reservoir();
 			}
 
-			if(frames_accumulated == 0 || !use_nee) r0 = Reservoir();
+			if(frames_accumulated == 0 || !use_restir) r0 = Reservoir();
 			g_buffer0[index].p = p;
 			g_buffer0[index].n = interaction.n;
 			g_buffer0[index].r = r0;
@@ -335,16 +307,15 @@ void PathTracer::_restir(uint8_t* frame_buffer, uint x, uint y, MeshLight::Sampl
 
 	//copy_pixel(camera.tonemap(radiance), &frame_buffer[index * 4]);
 
-	radiance = rgb_to_xyz(radiance);
 	//if(frames_accumulated > 0)
 	if(false)
 	{
 		float sample_weight = 1.0f / (frames_accumulated + 1);
-		camera.sensor_response_buffer[index] = glm::mix(camera.sensor_response_buffer[index], radiance, sample_weight);
+		camera.radiance_buffer[index] = glm::mix(camera.radiance_buffer[index], radiance, sample_weight);
 	}
 	else
 	{
-		camera.sensor_response_buffer[index] = radiance;
+		camera.radiance_buffer[index] = radiance;
 	}
 
 	if(frame_buffer) camera.copy_pixel(index, &frame_buffer[index * 4]);
@@ -352,7 +323,7 @@ void PathTracer::_restir(uint8_t* frame_buffer, uint x, uint y, MeshLight::Sampl
 
 #include "volume.hpp"
 
-void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y)
+void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y, bool use_nee = false)
 {
 	Camera& camera = *_camera;
 	Scene& scene = *_scene;
@@ -363,23 +334,17 @@ void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y)
 	uint index = x + y * camera.res.x;
 	RandomNumberGenerator rng(index + frames_accumulated * 27644437);
 
-	glm::vec3 sensor_response(0.0f);
+	glm::vec3 radiance(0.0f);
 	for (uint i = 0; i < samples_per_pixel; ++i)
 	{
-		glm::vec3 attenuation(1.0f), radiance(0.0f);
+		glm::vec3 attenuation(1.0f);
 		float bsdf_pdf = 1.0f;
 		Ray ray = camera.generate_ray({ x, y}, &rng); ray.d = glm::normalize(ray.d); //must be normalized to preform volume intersection
-		//uint lambda = camera.generate_lambda(rng);
 
 		for (uint j = 0; true; ++j)
 		{
 			Hit hit(ray);
 			bool intersected = scene.intersect(ray, hit);
-			//if(j == 0)
-			//{
-			//	Interaction interaction = scene.get_interaction(ray, hit);
-			//	camera.albedo_buffer[index] = glm::mix(glm::vec3(1.0f), interaction.color, volume.attenuation(hit.t));
-			//}
 			intersected = volume.intersect(ray, hit, rng) || intersected;
 			if(intersected)
 			{
@@ -390,19 +355,21 @@ void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y)
 					if(use_nee && j > 0)
 					{
 						Hit h; light.intersect(Ray(ray.o, ray.d), h);
-						float pdf_light = light.light(h).pdf * (h.t * h.t) / abs(glm::dot(h.gn, ray.d));;
+						float pdf_light = light.light(h).pdf * (h.t * h.t) / abs(glm::dot(h.gn, ray.d));
 						weight = balance_heuristic(bsdf_pdf, pdf_light);
 					}
 					radiance += weight * attenuation * interaction.radiance();
 					break;
 				}
 
-				if(j + 1 >= max_bounces) break;
+				constexpr float russian_roullet = 1.0f / 6.0f;
+				if(j + 1 >= max_bounces || rng.randf() < russian_roullet) break;
+				attenuation *= 1.0f / (1.0f - russian_roullet);
 
 				glm::vec3 wo = -ray.d;
 				glm::vec3 p = ray.o + ray.d * hit.t;
-				glm::vec3 wi = interaction.sample(wo, rng);
-				bsdf_pdf = interaction.pdf(wo, wi);
+				Interaction::Sample is = interaction.sample(wo, rng);
+				glm::vec3 wi = is.wi;
 				
 				if(use_nee && light.valid)
 				{
@@ -435,10 +402,10 @@ void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y)
 					}
 				}
 
-				if(bsdf_pdf <= 0.0f) break;
+				bsdf_pdf = is.pdf;
+				if(bsdf_pdf == 0.0f) break;
 
-				attenuation *= interaction.reflectance(wo, wi) / bsdf_pdf;
-
+				attenuation *= is.refl_pdf;
 				ray.o = p;
 				ray.d = wi;
 			}
@@ -450,19 +417,17 @@ void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y)
 				break;
 			}
 		}
-
-		sensor_response += camera.sensor_response(radiance);
 	}
-	sensor_response *= 1.0f / samples_per_pixel;
+	radiance *= 1.0f / samples_per_pixel;
 
 	if(frames_accumulated > 0)
 	{
 		float sample_weight = 1.0f / (frames_accumulated + 1);
-		camera.sensor_response_buffer[index] = glm::mix(camera.sensor_response_buffer[index], sensor_response, sample_weight);
+		camera.radiance_buffer[index] = glm::mix(camera.radiance_buffer[index], radiance, sample_weight);
 	}
 	else
 	{
-		camera.sensor_response_buffer[index] = sensor_response;
+		camera.radiance_buffer[index] = radiance;
 	}
 
 	if(frame_buffer) camera.copy_pixel(index, &frame_buffer[index * 4]);

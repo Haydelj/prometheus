@@ -2,9 +2,8 @@
 
 #include "path-tracer.hpp"
 
-uint final_samples_per_pixel = 1;
-uint preview_samples_per_pixel = 1;
-uint max_path_depth = 16;
+uint samples = 1;
+uint bounces = 16;
 
 const uint aspect_width = 3;
 const uint aspect_height = 2;
@@ -19,31 +18,31 @@ const uint interactive_width  = static_cast<uint>(sqrt(interactive_size * aspect
 const uint interactive_height = static_cast<uint>((interactive_width * aspect_height / aspect_width) / 16 + 0.5f) * 16;
 
 //Scene scene("./res/", "porsche964.obj", "./res/textures/", "./res/textures/kloofendal_48d_partly_cloudy_puresky_4k.hdr");
-Scene scene("./res/", "v8.obj", "./res/textures/");
+//Scene scene("./res/", "v8.obj", "./res/textures/");
 //Scene scene("./res/", "s-91x-pegasus.obj", "./res/textures/");
-//Scene scene("./res/", "spacesuite.obj", "./res/textures/");
-//Scene scene("./res/", "cornell-scene.obj", "./res/textures/");
+Scene scene("./res/", "spacesuite.obj", "./res/textures/");
+///Scene scene("./res/", "cornell-box.obj", "./res/textures/");
 //Scene scene("./res/", "cards.obj", "./res/textures/");
 Camera camera({interactive_width, interactive_height}, {aspect_width <= aspect_height ? sensor_size :  sensor_size * aspect_width / aspect_height,  aspect_height <= aspect_width ? sensor_size : sensor_size * aspect_height / aspect_width }, 50.0f, 1.4f);
+glm::vec3 up(0.0f, 1.0f, 0.0f);
 PathTracer path_tracer(&scene, &camera);
 
 float camera_rotation = 0.0f;
 float camera_inclination = 0.0f;
 float camera_focal_distance = 5.0f;
-
-float camera_rotation_delta = 0.0f;
-float camera_inclination_delta= 0.0f;
-
-float camera_focal_length = 50.0f;
-float exp_comp = 0.0f;
-int camera_aperature_index = 6;
 glm::vec3 camera_position(0.0f, 0.0f, 2.0f);
-glm::vec3 up(0.0f, 1.0f, 0.0f);
 
+bool key_state[256];
+std::chrono::steady_clock::time_point key_press_time[256];
+uint key_press_duration[256];
+
+float exp_comp = 0.0f;
+float focal_length = 50.0f;
+int aperature_index = 6;
+
+bool recived_input = false;
 bool focus = false;
-glm::vec2 prev_mouse_pos = glm::vec2(interactive_width / 2, interactive_height / 2);
-glm::vec2 curr_mouse_pos = glm::vec2(interactive_width / 2, interactive_height / 2);
-bool key_states[256];
+glm::vec2 mouse_delta(0.0f);
 
 enum RenderStates
 {
@@ -61,7 +60,7 @@ using namespace std::chrono_literals;
 std::chrono::steady_clock::time_point frame_start;
 
 tbb::task_group render_thread;
-std::atomic_bool render_done{false};
+std::atomic_bool render_done{true};
 
 GLint gl_shader_program;
 GLuint gl_render_texture_id;
@@ -87,12 +86,12 @@ static void display_framebuffer(bool gen_mip = true)
 
 void key_down(unsigned char key, int x, int y)
 {
-	path_tracer.frames_accumulated = 0;
-	if (key == 27)
+	recived_input = true;
+	if(key == 27)
 	{
-		if (render_state == INTERACTIVE)
+		if(render_state == INTERACTIVE)
 		{
-			if (glutGetWindow()) glutDestroyWindow(glutGetWindow());
+			if(glutGetWindow()) glutDestroyWindow(glutGetWindow());
 		}
 		else
 		{
@@ -114,49 +113,53 @@ void key_down(unsigned char key, int x, int y)
 			render_state = INTERACTIVE;
 		}
 	}
-	if(key == 'p')
+	if(key == 'f')
 	{
-		interactive_mode = (interactive_mode + 1) % PathTracer::NUM_MODES;
+		focus = !focus;
+		if(focus)
+		{
+			glutWarpPointer(interactive_width / 2, interactive_height / 2);
+			glutSetCursor(GLUT_CURSOR_NONE);
+		}
+		else
+		{
+			glutSetCursor(GLUT_CURSOR_INHERIT);
+		}
 	}
-	if(key == 'n')
+	if(key > '0' && key <= '9')
 	{
-		path_tracer.use_nee = !path_tracer.use_nee;
+		interactive_mode = (key - '1') % PathTracer::NUM_MODES;
 	}
-	key_states[key] = true;
+
+	if(!key_state[key])
+	{
+		key_press_time[key] = std::chrono::high_resolution_clock::now();
+		key_state[key] = true;
+	}
 }
 
 void key_up(unsigned char key, int x, int y)
 {
-	key_states[key] = false;
+	key_press_duration[key] += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::high_resolution_clock::now() - key_press_time[key]).count();
+	key_state[key] = false;
 }
 
 void mouse_input(int button, int state, int x, int y)
 {
 	if(button == GLUT_LEFT_BUTTON && state == 0)
 	{
-		path_tracer.frames_accumulated = 0;
-		if(glutGetModifiers() & GLUT_ACTIVE_SHIFT)
-		{
-			focus = !focus;
-			if(focus)
-			{
-				glutWarpPointer(interactive_width / 2, interactive_height / 2);
-				glutSetCursor(GLUT_CURSOR_NONE);
-			}
-			else
-			{
-				glutSetCursor(GLUT_CURSOR_INHERIT);
-			}
-		}
-		else
-		{
-			Ray ray;
-			if(focus) ray = camera.generate_ray({interactive_width / 2, interactive_height / 2});
-			else      ray = camera.generate_ray({x, y});
-			Hit hit; hit.t = ray.t_max;
-			scene.intersect(ray, hit);
-			camera_focal_distance = hit.t;
-		}
+		Ray ray;
+		if(focus) ray = camera.generate_ray({interactive_width / 2, interactive_height / 2});
+		else      ray = camera.generate_ray({x, y});
+		Hit hit; hit.t = ray.t_max;
+		scene.intersect(ray, hit);
+		camera_focal_distance = hit.t;
+		recived_input = true;
+	}
+
+	if(button == GLUT_RIGHT_BUTTON && state == 0)
+	{
+		//auto exposure
 	}
 }
 
@@ -164,46 +167,35 @@ void cursor_movment(int x, int y)
 {
 	if(focus)
 	{
-		path_tracer.frames_accumulated = 0;
+		glm::vec2 center(interactive_width / 2, interactive_height / 2);
+		glm::vec2 mouse_pos = glm::vec2(x, y);
+		mouse_delta += mouse_pos - center;
 		glutWarpPointer(interactive_width / 2, interactive_height / 2);
-	}
-}
-
-void cursor_movment_passive(int x, int y)
-{
-	if(focus)
-	{
-		path_tracer.frames_accumulated = 0;
-		glm::vec2 curr_mouse_pos = glm::vec2(x, y);
-		camera_rotation_delta = (curr_mouse_pos.x - prev_mouse_pos.x) / 32.0f / camera_focal_length;
-		camera_inclination_delta = (curr_mouse_pos.y - prev_mouse_pos.y) / 32.0f / camera_focal_length;
 	}
 }
 
 void mouse_wheel(int button, int dir, int x, int y)
 {
-	path_tracer.frames_accumulated = 0;
-	if(key_states['z'])
+	recived_input = true;
+	if(key_state['x'])
 	{
-		camera_focal_distance += dir * camera_focal_distance / camera_focal_length * 2.0f;
+		aperature_index += dir;
+		aperature_index = glm::clamp(aperature_index, -1, 10);
 	}
-	else if(key_states['x'])
-	{
-		camera_aperature_index += dir;
-	}
-	else if(key_states['e'])
+	else if(key_state['e'])
 	{
 		exp_comp += 0.333333f * dir;
 	}
-	else if (key_states['q'])
+	else if (key_state['q'])
 	{
-		if (dir > 0 && final_samples_per_pixel < 4096) final_samples_per_pixel *= 2;
-		if (dir < 0 && final_samples_per_pixel > 1) final_samples_per_pixel /= 2;
+		if (dir > 0 && samples < 4096) samples *= 2;
+		if (dir < 0 && samples > 1)    samples /= 2;
 	}
-	else camera_focal_length += dir;
-
-	camera_focal_length = std::max(9.0f, camera_focal_length);
-	camera_aperature_index = glm::clamp(camera_aperature_index, -1, 10);
+	else
+	{
+		focal_length += dir;
+		focal_length = std::max(16.0f, focal_length);
+	}
 }
 
 void update()
@@ -213,64 +205,75 @@ void update()
 
 void draw()
 {
+	auto now = std::chrono::high_resolution_clock::now();
+	auto frame_time = std::chrono::duration_cast<std::chrono::microseconds>(now - frame_start);
+	frame_start = now;
+	float frame_seconds = static_cast<float>(frame_time.count()) / 1'000'000.0f;
+
 	if(render_state == INTERACTIVE)
 	{	
-		auto frame_time = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::high_resolution_clock::now() - frame_start);
-		float frame_seconds = static_cast<float>(frame_time.count()) / 1'000'000.0f;
-		frame_start = std::chrono::high_resolution_clock::now();
 
-		//update camera
-		glm::vec3 camera_direction = glm::normalize(glm::vec3(sin(camera_rotation) * cos(camera_inclination), -sin(camera_inclination), -cos(camera_rotation) * cos(camera_inclination)));
-		glm::vec3 tangent = glm::normalize(glm::cross(camera_direction, up));
 
-		if(focus)
+		for(uint i = 0; i < 256; ++i)
 		{
-			glutWarpPointer(interactive_width / 2, interactive_height / 2);
-
-			camera_rotation += camera_rotation_delta * 30.0f * frame_seconds;
-			camera_inclination += camera_inclination_delta * 30.0f * frame_seconds;
-			camera_inclination = glm::clamp(camera_inclination, PI_F * -0.49f, PI_F * 0.49f);
-
-			glm::vec3 camera_movment(0.0f);
-			if(key_states['w']) camera_movment += camera_direction;
-			if(key_states['s']) camera_movment -= camera_direction;
-			if(key_states['d']) camera_movment += tangent;
-			if(key_states['a']) camera_movment -= tangent;
-			if(key_states[' ']) camera_movment += up;
-			if(key_states['c']) camera_movment -= up;
-			if(glm::length(camera_movment) > 0.01f) camera_movment = glm::normalize(camera_movment);
-			camera_position += camera_movment * 2.0f * frame_seconds;
+			if(key_state[i])
+			{
+				key_press_duration[i] += std::chrono::duration_cast<std::chrono::microseconds>(now - key_press_time[i]).count();
+				key_press_time[i] = now;
+			}
 		}
 
-		camera.set_sensor_res({interactive_width, interactive_height});
-		camera_direction = glm::normalize(glm::vec3(sin(camera_rotation) * cos(camera_inclination), -sin(camera_inclination), -cos(camera_rotation) * cos(camera_inclination)));
-		camera.look_at(camera_position, camera_position + camera_direction * camera_focal_distance, up);
-		camera.set_aperature(powf(2.0f, camera_aperature_index * 0.5f));
-		camera.set_focal_length(camera_focal_length);
-		camera.set_exp(exp_comp);
+		//update camera
+		glm::vec3 foward = glm::normalize(glm::vec3(sin(camera_rotation) * cos(camera_inclination), -sin(camera_inclination), -cos(camera_rotation) * cos(camera_inclination)));
+		glm::vec3 right = glm::normalize(glm::cross(foward, up));
+		glm::vec3 camera_movment(0.0f);
+		if(key_press_duration['w']) camera_movment += foward * (float)key_press_duration['w'];
+		if(key_press_duration['s']) camera_movment -= foward * (float)key_press_duration['s'];
+		if(key_press_duration['d']) camera_movment += right * (float)key_press_duration['d'];
+		if(key_press_duration['a']) camera_movment -= right * (float)key_press_duration['a'];
+		if(key_press_duration[' ']) camera_movment += up * (float)key_press_duration[' '];
+		if(key_press_duration['c']) camera_movment -= up * (float)key_press_duration['c'];
+		if(glm::length(camera_movment) > 0.0f) recived_input = true;
+		camera_position += camera_movment * 1e-5f;
 
+		for(uint i = 0; i < 256; ++i)
+			key_press_duration[i] = 0;
+
+		if(glm::length2(mouse_delta) > 0.0f) recived_input = true;
+		mouse_delta /= (32.0f * focal_length);
+		camera_rotation += mouse_delta.x;
+		camera_inclination += mouse_delta.y;
+		camera_inclination = glm::clamp(camera_inclination, PI_F * -0.49f, PI_F * 0.49f);
+		mouse_delta = glm::vec3(0.0f);
+
+		camera.set_sensor_res({interactive_width, interactive_height});
+		camera.look_at(camera_position, camera_position + foward * camera_focal_distance, up);
+		camera.set_aperature(powf(2.0f, aperature_index * 0.5f));
+		camera.set_focal_length(focal_length);
+		camera.set_exp(exp_comp);
 		path_tracer.max_bounces = 4;
 		path_tracer.samples_per_pixel = 1;
+		if(recived_input)
+		{
+			path_tracer.frames_accumulated = 0;
+			recived_input = false;
+		}
 
-		auto trace_start = std::chrono::high_resolution_clock::now();
 		path_tracer.render(interactive_mode, frame_buffer);
-		auto trace_time = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::high_resolution_clock::now() - trace_start);
-		float trace_seconds = static_cast<float>(trace_time.count()) / 1'000'000.0f;
 
-		path_tracer.frames_accumulated++;
-		
 		char buffer[2048];
-		sprintf_s(buffer, "[ %0.0fmm | f%0.1f | 1/%0.0fs | ISO %0.0f | %+0.1f ]    [ %s | %ds | %db ]    [ %df | %0.2ffps | %0.2fms ]", 
-			camera_focal_length, powf(2.0f, camera_aperature_index * 0.5f), 1.0f / camera.shutter, camera.iso, exp_comp,
-			path_tracer.use_nee ? "MIS" : "PT", final_samples_per_pixel, max_path_depth,
-			path_tracer.frames_accumulated, 1.0f / frame_seconds, trace_seconds * 1000.0f);
+		sprintf_s(buffer, "[ %0.0fmm | f%0.1f | %+0.1f ]    [ %s | %ds ]    [ %df | %0.2ffps | %0.2fms ]", 
+			focal_length, powf(2.0f, aperature_index * 0.5f), exp_comp,
+			mode_name[interactive_mode].c_str(), samples,
+			path_tracer.frames_accumulated, 1.0f / frame_seconds, frame_seconds * 1000.0f);
 		glutSetWindowTitle(buffer);
 	}
 	else if(render_state == PREVIEW)
 	{
-		path_tracer.frames_accumulated = 0;
-		path_tracer.max_bounces = max_path_depth;
-		path_tracer.samples_per_pixel = final_samples_per_pixel;
+		render_thread.wait();	
+
+		path_tracer.max_bounces = bounces;
+		path_tracer.samples_per_pixel = samples;
 
 		camera.set_sensor_res({final_width, final_height});
 		path_tracer.render(PathTracer::CAST, frame_buffer);
@@ -279,7 +282,8 @@ void draw()
 		render_done = false;
 		render_thread.run([] 
 		{ 
-			path_tracer.render(PathTracer::TRACE, frame_buffer); 
+			path_tracer.frames_accumulated = 0;
+			path_tracer.render(PathTracer::BPT, frame_buffer); 
 			render_done = true;
 		});
 
@@ -294,16 +298,14 @@ void draw()
 			float seconds = static_cast<float>(time.count()) / 1000.0f;
 			uint64_t rays = path_tracer.rays_traced;
 			float rays_per_second = static_cast<float>(rays) / seconds;
-			printf("MR/s: %.2f | Time: %.2fs\n", rays_per_second / 1'000'000.0f, seconds);
-			//camera.denoise_sensor();
 			render_state = COMPLETE;
 		}
 
 		char buffer[2048];
 		float progress = (float)path_tracer.tiles_rendered * PathTracer::Tile::SIZE / camera.res.x / camera.res.y;
-		sprintf_s(buffer, "[ %0.0fmm | f%0.1f | 1/%0.0fs | ISO %0.0f | %+0.1f ]    [ %s | %ds | %db ]    [ %0.2f%% ]",
-			camera_focal_length, powf(2.0f, camera_aperature_index * 0.5f), 1.0f / camera.shutter, camera.iso, exp_comp,
-			path_tracer.use_nee ? "MIS" : "PT", final_samples_per_pixel, max_path_depth,
+		sprintf_s(buffer, "[ %0.0fmm | f%0.1f | %+0.1f ]    [ %s | %ds]    [ %0.2f%% ]",
+			focal_length, powf(2.0f, aperature_index * 0.5f), exp_comp,
+			mode_name[PathTracer::BPT].c_str(), samples,
 			100.0f * progress);
 		glutSetWindowTitle(buffer);
 
@@ -316,9 +318,9 @@ void draw()
 
 		char buffer[2048];
 		float progress = (float)path_tracer.tiles_rendered * PathTracer::Tile::SIZE / camera.res.x / camera.res.y;
-		sprintf_s(buffer, "[ %0.0fmm | f%0.1f | 1/%0.0fs | ISO %0.0f | %+0.1f ]    [ %s | %ds | %db ]    [ %0.2f%% ]",
-			camera_focal_length, powf(2.0f, camera_aperature_index * 0.5f), 1.0f / camera.shutter, camera.iso, exp_comp,
-			path_tracer.use_nee ? "MIS" : "PT", final_samples_per_pixel, max_path_depth,
+		sprintf_s(buffer, "[ %0.0fmm | f%0.1f | %+0.1f ]    [ %s | %ds ]    [ %0.2f%% ]",
+			focal_length, powf(2.0f, aperature_index * 0.5f), exp_comp,
+			mode_name[PathTracer::BPT].c_str(), samples,
 			100.0f);
 		glutSetWindowTitle(buffer);
 	}
@@ -397,42 +399,9 @@ int main(int argc, char* argv[])
 		glutMouseFunc(mouse_input);
 		glutMouseWheelFunc(mouse_wheel);
 		glutMotionFunc(cursor_movment);
-		glutPassiveMotionFunc(cursor_movment_passive);
+		glutPassiveMotionFunc(cursor_movment);
 		glutIdleFunc(update);
 		glutDisplayFunc(draw);
-
-		glm::vec3 camera_direction = glm::normalize(glm::vec3(sin(camera_rotation) * cos(camera_inclination), -sin(camera_inclination), -cos(camera_rotation) * cos(camera_inclination)));
-		glm::vec3 tangent = glm::normalize(glm::cross(camera_direction, up));
-
-		if(focus)
-		{
-			glm::vec3 camera_movment(0.0f);
-			if(key_states['w']) camera_movment += camera_direction;
-			if(key_states['s']) camera_movment -= camera_direction;
-			if(key_states['d']) camera_movment += tangent;
-			if(key_states['a']) camera_movment -= tangent;
-			if(key_states[' ']) camera_movment += up;
-			if(key_states['c']) camera_movment -= up;
-			if(glm::length(camera_movment) > 0.01f) camera_movment = glm::normalize(camera_movment);
-			camera_position += camera_movment * 10.0f / 144.0f;
-		}
-
-	#if 1
-		camera.look_at(camera_position, camera_position + camera_direction * camera_focal_distance, up);
-		camera.set_aperature(powf(2.0f, camera_aperature_index * 0.5f));
-		camera.set_focal_length(camera_focal_length);
-		camera.set_exp(exp_comp);
-		camera.set_sensor_res({final_width, final_height});
-
-		auto start = std::chrono::high_resolution_clock::now();
-
-		path_tracer.max_bounces - 16;
-		path_tracer.samples_per_pixel = 16;
-		path_tracer.render(PathTracer::CAST, frame_buffer);
-
-		auto finish = std::chrono::high_resolution_clock::now();
-		printf("%dms\n", std::chrono::duration_cast<std::chrono::milliseconds>(finish - start).count());
-	#endif
 
 		initalize_renderer();
 		glutMainLoop();

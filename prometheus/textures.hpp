@@ -2,6 +2,8 @@
 #include "stdafx.hpp"
 #include "color.hpp"
 
+
+
 class LDRTexture
 {
 private:
@@ -56,12 +58,14 @@ public:
 		_height = other._height;
 		_use_gamma = other._use_gamma;
 		_pixels = (Texel*)malloc(sizeof(Texel) * _width * _height);
-		std::memcpy(_pixels, other._pixels, sizeof(Texel) * _width * _height);
+		if(_pixels && other._pixels)
+			std::memcpy(_pixels, other._pixels, sizeof(Texel) * _width * _height);
 	}
 
 	~LDRTexture()
 	{
-		free(_pixels);
+		if(_pixels)
+			free(_pixels);
 	}
 
 	glm::vec3 sample(const glm::vec2& uv) const
@@ -79,6 +83,15 @@ public:
 		glm::vec3 s0 = glm::mix(s00, s01, ic.y);
 		glm::vec3 s1 = glm::mix(s10, s11, ic.y);
 		return glm::mix(s0, s1, ic.x);
+	}
+
+	glm::vec3 sample_bulb(const glm::vec2& uv)
+	{
+		glm::vec2 _uv = uv * glm::vec2(_width, _height);
+		glm::vec2 d = glm::fract(_uv - glm::vec2(0.5f));
+		if(glm::length2(d) > (0.2)) return glm::vec3(0.0f);
+		else                        return read_nearest(_uv);
+
 	}
 };
 
@@ -119,9 +132,12 @@ public:
 	{
 		_pixels = (Pixel*)malloc(sizeof(Pixel));
 		_width = _height = 1;
-		_pixels[0].r = value[0];
-		_pixels[0].g = value[1];
-		_pixels[0].b = value[2];
+		if(_pixels)
+		{
+			_pixels[0].r = value[0];
+			_pixels[0].g = value[1];
+			_pixels[0].b = value[2];
+		}
 	}
 
 	HDRTexture(std::string filename)
@@ -150,5 +166,14 @@ public:
 		glm::vec3 s0 = glm::mix(s00, s01, ic.y);
 		glm::vec3 s1 = glm::mix(s10, s11, ic.y);
 		return  glm::mix(s0, s1, ic.x);
+	}
+
+	glm::vec3 sample_bulb(const glm::vec2& uv)
+	{
+		glm::vec2 _uv = uv * glm::vec2(_width, _height);
+		glm::vec2 d = glm::fract(_uv - glm::vec2(0.5f));
+		if(glm::length2(d) > (0.2)) return glm::vec3(0.0f);
+		else                        return read_nearest(_uv);
+
 	}
 };

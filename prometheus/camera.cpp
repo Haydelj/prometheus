@@ -3,7 +3,7 @@
 Camera::Camera(glm::uvec2 sensor_res, glm::vec2 sensor_size, float focal_length, float aperture_stops) :
 	res(sensor_res), sensor_size(sensor_size), _focal_length(focal_length), aperture(aperture_stops)
 {
-	sensor_response_buffer.resize(sensor_res.x * sensor_res.y);
+	radiance_buffer.resize(sensor_res.x * sensor_res.y);
 	albedo_buffer.resize(sensor_res.x * sensor_res.y);
 
 	set_aperature(aperture_stops);
@@ -93,43 +93,32 @@ uint Camera::generate_lambda(RandomNumberGenerator& rng, float& weight)
 void Camera::denoise_sensor()
 {
 	oidnSetFilter1b(_filter, "hdr", true); // image is HDR
-	oidnSetSharedFilterImage(_filter, "color", sensor_response_buffer.data(), OIDN_FORMAT_FLOAT3, res.x, res.y, 0, 0, 0);
+	oidnSetSharedFilterImage(_filter, "color", radiance_buffer.data(), OIDN_FORMAT_FLOAT3, res.x, res.y, 0, 0, 0);
 	//oidnSetSharedFilterImage(_filter, "albedo", albedo_buffer.data(), OIDN_FORMAT_FLOAT3, res.x, res.y, 0, 0, 0); // optional
 	//oidnSetSharedFilterImage(_filter, "normal", normals, OIDN_FORMAT_FLOAT3, sensor_res.x, sensor_res.y, 0, 0, 0); // optional
-	oidnSetSharedFilterImage(_filter, "output", sensor_response_buffer.data(), OIDN_FORMAT_FLOAT3, res.x, res.y, 0, 0, 0);
+	oidnSetSharedFilterImage(_filter, "output", radiance_buffer.data(), OIDN_FORMAT_FLOAT3, res.x, res.y, 0, 0, 0);
 	oidnCommitFilter(_filter);
 	oidnExecuteFilter(_filter);
 }
 
-glm::vec3 Camera::sensor_response(float randiance, uint lambda)
-{
-	if(lambda == 0) return glm::vec3(0.95047, 1.00000, 1.08883) * randiance;
-	return randiance * cie_xyz_bar[lambda];
-}
-
-glm::vec3 Camera::sensor_response(const glm::vec3& rgb)
-{
-	return rgb_to_xyz(rgb);
-}
-
 glm::vec3 Camera::tonemap(const glm::vec3& rgb)
 {
+#if 0
 	//gamma correction only
 	//return linear_to_gamma(clamp(rgb, 0.0f, 1.0f));
-	
+#else
 	//filmic tonemap
 	glm::vec3 out = rgb * exp;
-	//glm::vec3 out = rgb * iso * shutter / (aperture * aperture) * 10.0f;
 	out = glm::max(glm::vec3(0.0f), out * 0.82f - glm::vec3(0.004f));
 	out = (out * (6.2f * out + 0.5f)) / (out * (6.2f * out + 1.7f) + 0.06f);
 	out = clamp(out, 0.0f, 1.0f);
+#endif
 	return out;
 }
 
 void Camera::copy_pixel(uint index, uint8_t* target)
 {
-	glm::vec3 out = sensor_response_buffer[index];
-	out = tonemap(xyz_to_rgb(out));
+	glm::vec3 out = tonemap(radiance_buffer[index]);
 	target[0] = (uint8_t)(out[0] * 255.0f + 0.5f);
 	target[1] = (uint8_t)(out[1] * 255.0f + 0.5f);
 	target[2] = (uint8_t)(out[2] * 255.0f + 0.5f);
@@ -144,7 +133,7 @@ void Camera::copy_pixel(uint x, uint y, uint8_t* target)
 
 void Camera::copy_frame_buffer(uint8_t* target)
 {
-	for(uint i = 0; i < sensor_response_buffer.size(); ++i)
+	for(uint i = 0; i < radiance_buffer.size(); ++i)
 		copy_pixel(i, &target[i * 4]);
 }
 
@@ -202,7 +191,7 @@ void Camera::save_frame_buffer(std::string file_name)
 	double analog_balance[3] = { gain.x,  gain.y,  gain.z};
 	//double as_shot_neutral[3] = {0.9568, 1.0000, 0.9214}; //D55 in CIE XYZ
 	double as_shot_neutral[3] = {0.9505, 1.0000, 1.0890}; //D65 in CIE XYZ
-	double baseline_exposure = 0.5f;
+	double baseline_exposure = 0.3f;
 
 	dng_image.SetTagRational(tinydngwriter::TIFFTAG_ANALOG_BALANCE, analog_balance, 3);
 	dng_image.SetTagRational(tinydngwriter::TIFFTAG_AS_SHOT_NEUTRAL, as_shot_neutral, 3);
@@ -212,8 +201,8 @@ void Camera::save_frame_buffer(std::string file_name)
 	buf.resize(res.x * res.y * 3);
 	for (size_t i = 0; i < res.x * res.y; ++i)
 	{
-		glm::vec3 out = sensor_response_buffer[i] * exp * powf(2.0f, -1.0f) * powf(2.0f, -baseline_exposure);
-		//glm::vec3 out = glm::vec3(0.9505, 1.0000, 1.0890) * 0.18f * powf(2.0f, -1.0f) * powf(2.0f, -baseline_exposure[0]);
+		glm::vec3 out = rgb_to_xyz(radiance_buffer[i]) * exp * 0.5f * powf(2.0f, -baseline_exposure);
+		//glm::vec3 out = glm::vec3(0.9505, 1.0000, 1.0890) * 0.09f * powf(2.0f, -baseline_exposure[0]);
 
 		out = clamp(out, 0.0f, 1.0f);
 		buf[3 * i + 0] = (uint16_t)(out.r * 0xffff + 0.5f);
