@@ -142,6 +142,7 @@ public:
 
 	HDRTexture(std::string filename)
 	{
+		if(filename == "") return;
 		printf("Loading: %s\r", filename.c_str());
 		int comp; stbi_set_flip_vertically_on_load(true);
 		_pixels = (Pixel*)stbi_loadf(filename.c_str(), &_width, &_height, &comp, STBI_rgb);

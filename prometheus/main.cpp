@@ -2,8 +2,8 @@
 
 #include "path-tracer.hpp"
 
-uint samples = 1;
-uint bounces = 16;
+uint samples = 16;
+uint max_bounces = 16;
 
 const uint aspect_width = 3;
 const uint aspect_height = 2;
@@ -21,11 +21,13 @@ const uint interactive_height = static_cast<uint>((interactive_width * aspect_he
 //Scene scene("./res/", "v8.obj", "./res/textures/");
 //Scene scene("./res/", "s-91x-pegasus.obj", "./res/textures/");
 Scene scene("./res/", "spacesuite.obj", "./res/textures/");
-///Scene scene("./res/", "cornell-box.obj", "./res/textures/");
+//Scene scene("./res/", "cornell-box.obj", "./res/textures/");
 //Scene scene("./res/", "cards.obj", "./res/textures/");
 Camera camera({interactive_width, interactive_height}, {aspect_width <= aspect_height ? sensor_size :  sensor_size * aspect_width / aspect_height,  aspect_height <= aspect_width ? sensor_size : sensor_size * aspect_height / aspect_width }, 50.0f, 1.4f);
 glm::vec3 up(0.0f, 1.0f, 0.0f);
 PathTracer path_tracer(&scene, &camera);
+std::string dng_path = "./output/";
+std::string dng_name = "out.dng";
 
 float camera_rotation = 0.0f;
 float camera_inclination = 0.0f;
@@ -40,7 +42,7 @@ float exp_comp = 0.0f;
 float focal_length = 50.0f;
 int aperature_index = 6;
 
-bool recived_input = false;
+bool reset_accumulation = false;
 bool focus = false;
 glm::vec2 mouse_delta(0.0f);
 
@@ -86,7 +88,6 @@ static void display_framebuffer(bool gen_mip = true)
 
 void key_down(unsigned char key, int x, int y)
 {
-	recived_input = true;
 	if(key == 27)
 	{
 		if(render_state == INTERACTIVE)
@@ -106,10 +107,7 @@ void key_down(unsigned char key, int x, int y)
 		if(render_state == COMPLETE)
 		{
 			//save to file
-			std::string file_name = "./output/prometheus_" + std::to_string(time(NULL)) + ".dng";
-			printf("Saving: %s\r", file_name.c_str());
-			camera.save_frame_buffer(file_name);
-			printf("Saved: %s \n", file_name.c_str());
+			camera.save_frame_buffer(dng_path + dng_name);
 			render_state = INTERACTIVE;
 		}
 	}
@@ -128,6 +126,7 @@ void key_down(unsigned char key, int x, int y)
 	}
 	if(key > '0' && key <= '9')
 	{
+		reset_accumulation = true;
 		interactive_mode = (key - '1') % PathTracer::NUM_MODES;
 	}
 
@@ -154,7 +153,7 @@ void mouse_input(int button, int state, int x, int y)
 		Hit hit; hit.t = ray.t_max;
 		scene.intersect(ray, hit);
 		camera_focal_distance = hit.t;
-		recived_input = true;
+		reset_accumulation = true;
 	}
 
 	if(button == GLUT_RIGHT_BUTTON && state == 0)
@@ -176,14 +175,15 @@ void cursor_movment(int x, int y)
 
 void mouse_wheel(int button, int dir, int x, int y)
 {
-	recived_input = true;
 	if(key_state['x'])
 	{
+		reset_accumulation = true;
 		aperature_index += dir;
 		aperature_index = glm::clamp(aperature_index, -1, 10);
 	}
 	else if(key_state['e'])
 	{
+		reset_accumulation = true;
 		exp_comp += 0.333333f * dir;
 	}
 	else if (key_state['q'])
@@ -193,6 +193,7 @@ void mouse_wheel(int button, int dir, int x, int y)
 	}
 	else
 	{
+		reset_accumulation = true;
 		focal_length += dir;
 		focal_length = std::max(16.0f, focal_length);
 	}
@@ -205,14 +206,12 @@ void update()
 
 void draw()
 {
-	auto now = std::chrono::high_resolution_clock::now();
-	auto frame_time = std::chrono::duration_cast<std::chrono::microseconds>(now - frame_start);
-	frame_start = now;
-	float frame_seconds = static_cast<float>(frame_time.count()) / 1'000'000.0f;
-
 	if(render_state == INTERACTIVE)
 	{	
-
+		auto now = std::chrono::high_resolution_clock::now();
+		auto frame_time = std::chrono::duration_cast<std::chrono::microseconds>(now - frame_start);
+		frame_start = now;
+		float frame_seconds = static_cast<float>(frame_time.count()) / 1'000'000.0f;
 
 		for(uint i = 0; i < 256; ++i)
 		{
@@ -233,13 +232,13 @@ void draw()
 		if(key_press_duration['a']) camera_movment -= right * (float)key_press_duration['a'];
 		if(key_press_duration[' ']) camera_movment += up * (float)key_press_duration[' '];
 		if(key_press_duration['c']) camera_movment -= up * (float)key_press_duration['c'];
-		if(glm::length(camera_movment) > 0.0f) recived_input = true;
+		if(glm::length(camera_movment) > 0.0f) reset_accumulation = true;
 		camera_position += camera_movment * 1e-5f;
 
 		for(uint i = 0; i < 256; ++i)
 			key_press_duration[i] = 0;
 
-		if(glm::length2(mouse_delta) > 0.0f) recived_input = true;
+		if(glm::length2(mouse_delta) > 0.0f) reset_accumulation = true;
 		mouse_delta /= (32.0f * focal_length);
 		camera_rotation += mouse_delta.x;
 		camera_inclination += mouse_delta.y;
@@ -251,12 +250,12 @@ void draw()
 		camera.set_aperature(powf(2.0f, aperature_index * 0.5f));
 		camera.set_focal_length(focal_length);
 		camera.set_exp(exp_comp);
-		path_tracer.max_bounces = 4;
+		path_tracer.max_bounces = 2;
 		path_tracer.samples_per_pixel = 1;
-		if(recived_input)
+		if(reset_accumulation)
 		{
 			path_tracer.frames_accumulated = 0;
-			recived_input = false;
+			reset_accumulation = false;
 		}
 
 		path_tracer.render(interactive_mode, frame_buffer);
@@ -272,16 +271,18 @@ void draw()
 	{
 		render_thread.wait();	
 
-		path_tracer.max_bounces = bounces;
+		path_tracer.max_bounces = max_bounces;
 		path_tracer.samples_per_pixel = samples;
 
 		camera.set_sensor_res({final_width, final_height});
 		path_tracer.render(PathTracer::CAST, frame_buffer);
 		
+		dng_name = "prometheus_" + std::to_string(::time(NULL)) + ".dng";
+
 		frame_start = std::chrono::high_resolution_clock::now();
 		render_done = false;
 		render_thread.run([] 
-		{ 
+		{
 			path_tracer.frames_accumulated = 0;
 			path_tracer.render(PathTracer::BPT, frame_buffer); 
 			render_done = true;
@@ -298,6 +299,8 @@ void draw()
 			float seconds = static_cast<float>(time.count()) / 1000.0f;
 			uint64_t rays = path_tracer.rays_traced;
 			float rays_per_second = static_cast<float>(rays) / seconds;
+			printf("%s: %0.3fs\n", dng_name.c_str(), seconds);
+			//camera.save_frame_buffer(dng_path + dng_name);
 			render_state = COMPLETE;
 		}
 
@@ -357,9 +360,6 @@ void initalize_renderer()
 	glLinkProgram(gl_shader_program);
 
 	glUniform1i(glGetUniformLocation(gl_shader_program, "u_texture"), 0);
-
-	path_tracer.max_bounces = 4;
-	path_tracer.samples_per_pixel = 1;
 
 	printf("\n");
 }

@@ -31,8 +31,6 @@ Camera::Camera(glm::uvec2 sensor_res, glm::vec2 sensor_size, float focal_length,
 		_lambda_pdf[i] /= lambda_pdf_total;
 		_lambda_pdf[i] *= _lambda_pdf.size();
 	}
-
-	printf("%f\n", lambda_pdf_total);
 }
 
 void Camera::look_at(const glm::vec3& position, const glm::vec3& target, const glm::vec3& up)

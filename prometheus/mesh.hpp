@@ -1,9 +1,7 @@
 #pragma once
 
 #include "stdafx.hpp"
-
 #include "triangle.hpp"
-#include "bvh.hpp"
 
 class Mesh
 {
@@ -26,12 +24,9 @@ private:
 	float _area{0.0f};
 
 public:
+	Mesh() = default;
 	Mesh(std::string file_path, std::string file_name);
-
 	bool load_obj(const char* file_path);
-	void build_bvh();
-
 	uint size() const { return static_cast<uint>(vertex_indices.size()); }
-	void reorder(std::vector<BVH2::BuildObject>& ordered_build_objects);
-	BVH2::BuildObject get_build_object(uint index) const;
+	Triangle get_triangle(uint index) const;
 };

@@ -6,10 +6,8 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 	if(mesh.mtl_lib != "") load_mtl((file_path + mesh.mtl_lib).c_str(), texture_path);
 
 	std::vector<glm::vec3> radiances;
-	std::vector<BVH2::BuildObject> build_objects;
 	for(uint i = 0; i < mesh.size(); ++i)
 	{
-		build_objects.push_back(mesh.get_build_object(i));
 		SurfaceMaterial mat = surface_materials[mesh.material_indices[i]];
 		if(mat.model == EMISIVE) radiances.push_back(mat.color);
 		else                     radiances.push_back(glm::vec3(0.0f));
@@ -17,45 +15,40 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 
 	mesh_light.build(mesh, radiances);
 
-	BVH2 bvh2("bvh.cache", build_objects);
-	WideBVH wbvh(bvh2, build_objects);
-	mesh.reorder(build_objects);
-	CompressedWideBVH cwbvh(wbvh, mesh);
+	CWBVH cwbvh(mesh, "bvh.cache");
 	nodes = cwbvh.nodes;
 
 	volume_materials.resize(16);
-	volume.density = 0.03f;
+	volume.density = 0.02f;
 	volume.id = 0xfffffff0;
 	volume_materials[0].model = MEI;
-	volume_materials[0].anisotropy = 0.9f;
+	volume_materials[0].anisotropy = 0.85f;
 	volume_materials[0].albedo = glm::vec3(1.0f);
 }
 
 void MeshLight::build(const Mesh& mesh, const std::vector<glm::vec3>& radiance)
 {
-	Mesh mesh_cpy(mesh);
-	std::vector<BVH2::BuildObject> build_objects;
-	for(uint i = 0; i < mesh_cpy.size(); ++i)
+	Mesh light_mesh;
+	light_mesh.vertices = mesh.vertices;
+
+	for(uint i = 0; i < mesh.size(); ++i)
 		if(glm::length2(radiance[i]) > 0.0f)
-			build_objects.push_back(mesh.get_build_object(i));
+		{
+			light_mesh.vertex_indices.push_back(mesh.vertex_indices[i]);
+			light_mesh.material_indices.push_back(i);
+		}
 
-	if(build_objects.empty()) return;
+	if(light_mesh.size() == 0) return;
 
-	BVH2 bvh2(build_objects);
-	WideBVH wbvh(bvh2, build_objects);
-	for(uint32_t i = 0; i < build_objects.size(); ++i)
+	CWBVH cwbvh(light_mesh);
+	_nodes = cwbvh.nodes;
+
+	for(uint32_t i = 0; i < light_mesh.size(); ++i)
 	{
-		uint index = build_objects[i].index;
-		glm::uvec3 vi = mesh.vertex_indices[index];
-		Triangle tri(mesh.vertices[vi[0]], mesh.vertices[vi[1]], mesh.vertices[vi[2]]);
-
+		uint index = light_mesh.material_indices[i];
 		_lights.emplace_back();
 		_lights.back().color = radiance[index];
 	}
-
-	mesh_cpy.reorder(build_objects);
-	CompressedWideBVH cwbvh(wbvh, mesh_cpy);
-	_nodes = cwbvh.nodes;
 
 	for(uint i = 0; i < cwbvh.nodes.size(); ++i)
 	{
@@ -585,7 +578,7 @@ Interaction Scene::get_interaction(const Ray& ray, const Hit& hit)
 			if(material.use_mm) interaction.metalness = textures[material.mm_index].sample(uv)[0];
 			interaction.ior_o = 1.0f;
 			interaction.ior_i = material.ior;
-			interaction.roughness = glm::mix(0.01f, 1.0f, interaction.roughness);
+			interaction.roughness = glm::max(0.01f, interaction.roughness);
 			if(!hit.ff) std::swap(interaction.ior_o, interaction.ior_i);
 		}
 		else if(interaction.type == GLASS)

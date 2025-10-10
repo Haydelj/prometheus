@@ -363,7 +363,7 @@ void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y, bool use_nee
 				}
 
 				constexpr float russian_roullet = 1.0f / 6.0f;
-				if(j + 1 >= max_bounces || rng.randf() < russian_roullet) break;
+				if(j >= max_bounces || rng.randf() < russian_roullet) break;
 				attenuation *= 1.0f / (1.0f - russian_roullet);
 
 				glm::vec3 wo = -ray.d;

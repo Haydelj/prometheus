@@ -35,7 +35,7 @@ public:
 private:
 	std::vector<float> _cdf;
 	std::vector<Light> _lights;
-	std::vector<CompressedWideBVH::Node> _nodes;
+	std::vector<CWBVH::Node> _nodes;
 
 public:
 	MeshLight() {};
@@ -132,7 +132,7 @@ public:
 	std::vector<LDRTexture> textures;
 	std::vector<SurfaceMaterial> surface_materials;
 	std::vector<VolumeMaterial> volume_materials;
-	std::vector<CompressedWideBVH::Node> nodes;
+	std::vector<CWBVH::Node> nodes;
 
 public:
 	Scene(std::string file_path, std::string file_name, std::string texture_path, std::string ev_file_path = "");

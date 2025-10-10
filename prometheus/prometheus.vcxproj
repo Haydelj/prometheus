@@ -193,6 +193,7 @@
       <UseProcessorExtensions>HOST</UseProcessorExtensions>
       <OptimizeForWindowsApplication>true</OptimizeForWindowsApplication>
       <InterproceduralOptimization>MultiFile</InterproceduralOptimization>
+      <LanguageStandard_C>stdc11</LanguageStandard_C>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>

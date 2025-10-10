@@ -6,11 +6,6 @@ Mesh::Mesh(std::string file_path, std::string file_name) : mtl_lib("")
 	//build_bvh();
 }
 
-void Mesh::build_bvh()
-{
-
-}
-
 static inline void consume_line(char* data, size_t& index)
 {
 	while(data[index] != '\n') index++;
@@ -299,29 +294,8 @@ bool Mesh::load_obj(const char* file_path)
 	printf("Loaded: %s \n", file_path);
 	return true;
 }
-BVH2::BuildObject Mesh::get_build_object(uint index) const
-{
-	Triangle triangle({ vertices[vertex_indices[index][0]], vertices[vertex_indices[index][1]], vertices[vertex_indices[index][2]] });
-	BVH2::BuildObject build_object;
-	build_object.aabb = triangle.aabb();
-	build_object.cost = triangle.cost();
-	build_object.index = index;
-	return build_object;
-}
 
-void Mesh::reorder(std::vector<BVH2::BuildObject>& ordered_build_objects)
+Triangle Mesh::get_triangle(uint index) const
 {
-	std::vector<glm::uvec3> tmp_vrt_inds(vertex_indices);
-	std::vector<glm::uvec3> tmp_nrml_inds(normal_indices);
-	std::vector<glm::uvec3> tmp_txcd_inds(tex_coord_indices);
-	std::vector<glm::uvec3> tmp_tang_inds(tangent_indices);
-	std::vector<uint>       tmp_mat_inds(material_indices);
-	for (uint32_t i = 0; i < ordered_build_objects.size(); ++i)
-	{
-		vertex_indices[i]    = tmp_vrt_inds [ordered_build_objects[i].index];
-		normal_indices[i]    = tmp_nrml_inds[ordered_build_objects[i].index];
-		tex_coord_indices[i] = tmp_txcd_inds[ordered_build_objects[i].index];
-		tangent_indices[i]   = tmp_tang_inds[ordered_build_objects[i].index];
-		material_indices[i]  = tmp_mat_inds [ordered_build_objects[i].index];
-	}
+	return Triangle({vertices[vertex_indices[index][0]], vertices[vertex_indices[index][1]], vertices[vertex_indices[index][2]]});;
 }
