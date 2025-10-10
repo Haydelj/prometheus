@@ -92,5 +92,5 @@ public:
 private:
 	void _ray_cast(uint8_t* frame_buffer, uint x, uint y);
 	void _restir(uint8_t* frame_buffer, uint x, uint y, bool use_restir, MeshLight::Sample* samples);
-	void _path_trace(uint8_t* frame_buffer, uint x, uint y, bool use_nee);
+	void _path_trace(uint8_t* frame_buffer, uint x, uint y, bool use_nee, uint& ray_cnt);
 };

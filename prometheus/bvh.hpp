@@ -33,7 +33,7 @@ class BVH
 public:
 	const static uint32_t VERSION = 51;
 
-	enum BuildMethod
+	enum BuildMethod : uint8_t
 	{
 		LBVH,
 		//HPLOC, //TODO
@@ -43,31 +43,31 @@ public:
 		SAH,
 	};
 
-	enum CollapseMethod
+	enum CollapseMethod : uint8_t
 	{
 		GREEDY,
 		DYNAMIC,
 	};
 
-	enum LeafCost
+	enum LeafCost : uint8_t
 	{
 		CONSTANT,
 		LINEAR,
 	};
 
-	enum MaxPrims
+	enum MaxPrims : uint8_t
 	{
-		PAIRS = 0x82,
+		PAIR = 0x20 + 2,
 	};
 
 	struct BuildArgs
 	{
 		const char* cache_path{""};
 		uint8_t width{2};
-		uint8_t max_prims{1};
-		uint8_t build_method{SAH};
-		uint8_t collapse_method{DYNAMIC};
-		uint8_t leaf_cost{CONSTANT};
+		uint8_t max_prims{3};
+		uint8_t build_method{LBVH};
+		uint8_t collapse_method{GREEDY};
+		uint8_t leaf_cost{LINEAR};
 		bool merge_nodes{false};
 		bool merge_leafs{false};
 	};
@@ -106,6 +106,8 @@ private:
 		uint32_t num_build_objects;
 	};
 
+	Mesh* _mesh;
+
 public:
 	BVH() = default;
 
@@ -131,14 +133,17 @@ public:
 				_serialize(args.cache_path, bld_objs);
 		}
 
-		sah_cost = _compute_cost(bld_objs);
 		_reorder(mesh, bld_objs);
+		_mesh = &mesh;
 
-		if(args.width > 2)
-		{
-			printf("BVH2: Collapsing\n");
-			_collapse(bld_objs);
-		}
+		sah_cost = _compute_cost(bld_objs);
+		printf("BVH2: SAH Cost: %.2f\n", sah_cost);
+
+		printf("BVH2: Collapsing\n");
+		_collapse(bld_objs);
+
+		sah_cost = _compute_cost(bld_objs);
+		printf("BVH%d: SAH Cost: %.2f\n", args.width, sah_cost);
 
 		if(args.merge_nodes)
 		{
@@ -430,14 +435,18 @@ private:
 		_refit(bld_objs);
 	}
 
-	float _cost_leaf(const std::vector<BuildObject>& bld_objs, uint prim_id0, uint prim_cnt)
+	float _cost_leaf(const std::vector<BuildObject>& bld_objs, uint prim_id0, uint prim_cnt) const
 	{
 		float cost_leaf = INFINITY;
-		if(prim_cnt <= (args.max_prims & 0x7f))
+		if(prim_cnt <= (args.max_prims & 0x1f))
 		{
-			if(args.max_prims == PAIRS)
+			if(args.max_prims == PAIR)
 			{
-				//TODO
+				std::set<uint> unique_vrts;
+				for(uint i = 0; i < prim_cnt; ++i)
+					for(uint j = 0; j < 3; ++j)
+						unique_vrts.insert(_mesh->vertex_indices[prim_id0 + i][j]);
+				if(unique_vrts.size() > 4) return cost_leaf;
 			}
 			
 			if(args.leaf_cost == CONSTANT)  cost_leaf = 1.0f;
@@ -483,7 +492,11 @@ private:
 
 	void _collapse(const std::vector<BuildObject>& bld_objs)
 	{
-		if(args.collapse_method == GREEDY)
+		if(args.width == 2)
+		{
+			_collapse_leafs(bld_objs);
+		}
+		else if(args.collapse_method == GREEDY)
 		{
 			_collapse_leafs(bld_objs);
 			_collapse_greedy();
@@ -828,9 +841,7 @@ private:
 			}
 			else
 			{
-				float c_prim = 0.0f;
-				for(uint j = 0; j < node.ptr.prim_cnt; ++j)
-					c_prim += bld_objs[node.ptr.prim_idx + j].cost;
+				float c_prim = _cost_leaf(bld_objs, node.ptr.prim_idx, node.ptr.prim_cnt);
 				cost += A * c_prim;
 			}
 		}
@@ -852,12 +863,14 @@ private:
 		if(args.leaf_cost == CONSTANT) leaf_cost = "CONSTANT";
 		if(args.leaf_cost == LINEAR)  leaf_cost = "LINEAR";
 
+		std::string max_prims = std::to_string((uint)args.max_prims);
+		if(args.max_prims == PAIR) max_prims = "PAIR";
+
 		printf("BVH%d: Size:      %0.1f MiB\n", args.width, (float)sizeof(Node) * nodes.size() / (1 << 20));
-		printf("BVH%d: SAH Cost:  %.2f\n", args.width, sah_cost);
-		printf("BVH%d: Max Prims: %d\n", args.width, args.max_prims);
 		printf("BVH%d: Build:     %s\n", args.width, build_method);
-		printf("BVH%d: Collapse:  %s\n", args.width, collapse_method);
+		printf("BVH%d: Max Prims: %s\n", args.width, max_prims.c_str());
 		printf("BVH%d: Leaf Cost: %s\n", args.width, leaf_cost);
+		printf("BVH%d: Collapse:  %s\n", args.width, collapse_method);
 		printf("BVH%d: Node Merg: %d\n", args.width, args.merge_nodes);
 		printf("BVH%d: Leaf Merg: %d\n", args.width, args.merge_leafs);
 
@@ -894,7 +907,7 @@ private:
 		}
 
 		printf("BVH%d: Leaf Fullness: %.2f\n", args.width, (float)total_prims / total_leaf);
-		for(uint i = 1; i <= (args.max_prims & 0x7f); ++i)
+		for(uint i = 1; i <= (args.max_prims & 0x1f); ++i)
 		{
 			float precent = 100.0f * leaf_histo[i] / total_leaf;
 			printf("%02d: %5.1f%% %.*s\n", i, precent, (uint)std::round(precent),

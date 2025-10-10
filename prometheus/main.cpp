@@ -32,7 +32,7 @@ std::string dng_name = "out.dng";
 float camera_rotation = 0.0f;
 float camera_inclination = 0.0f;
 float camera_focal_distance = 5.0f;
-glm::vec3 camera_position(0.0f, 0.0f, 2.0f);
+glm::vec3 camera_position(0.0f, 1.0f, -0.1f);
 
 bool key_state[256];
 std::chrono::steady_clock::time_point key_press_time[256];
@@ -179,7 +179,7 @@ void mouse_wheel(int button, int dir, int x, int y)
 	{
 		reset_accumulation = true;
 		aperature_index += dir;
-		aperature_index = glm::clamp(aperature_index, -1, 10);
+		aperature_index = glm::clamp(aperature_index, 0, 10);
 	}
 	else if(key_state['e'])
 	{
@@ -261,10 +261,10 @@ void draw()
 		path_tracer.render(interactive_mode, frame_buffer);
 
 		char buffer[2048];
-		sprintf_s(buffer, "[ %0.0fmm | f%0.1f | %+0.1f ]    [ %s | %ds ]    [ %df | %0.2ffps | %0.2fms ]", 
+		sprintf_s(buffer, "[ %0.0fmm | f/%0.2g | %+0.1f ]    [ %s | %ds/p ]    [ %d | %.1ff/s | %.0fmr/s ]", 
 			focal_length, powf(2.0f, aperature_index * 0.5f), exp_comp,
 			mode_name[interactive_mode].c_str(), samples,
-			path_tracer.frames_accumulated, 1.0f / frame_seconds, frame_seconds * 1000.0f);
+			path_tracer.frames_accumulated, 1.0f / frame_seconds, path_tracer.rays_traced / frame_seconds * 1.0e-6f);
 		glutSetWindowTitle(buffer);
 	}
 	else if(render_state == PREVIEW)
@@ -299,14 +299,14 @@ void draw()
 			float seconds = static_cast<float>(time.count()) / 1000.0f;
 			uint64_t rays = path_tracer.rays_traced;
 			float rays_per_second = static_cast<float>(rays) / seconds;
-			printf("%s: %0.3fs\n", dng_name.c_str(), seconds);
+			printf("%s: [ %0.1fs | %.0fmr/s ]\n", dng_name.c_str(), seconds, path_tracer.rays_traced / seconds * 1.0e-6f);
 			//camera.save_frame_buffer(dng_path + dng_name);
 			render_state = COMPLETE;
 		}
 
 		char buffer[2048];
 		float progress = (float)path_tracer.tiles_rendered * PathTracer::Tile::SIZE / camera.res.x / camera.res.y;
-		sprintf_s(buffer, "[ %0.0fmm | f%0.1f | %+0.1f ]    [ %s | %ds]    [ %0.2f%% ]",
+		sprintf_s(buffer, "[ %0.0fmm | f/%0.2g | %+0.1f ]    [ %s | %ds/p ]    [ %0.2f%% ]",
 			focal_length, powf(2.0f, aperature_index * 0.5f), exp_comp,
 			mode_name[PathTracer::BPT].c_str(), samples,
 			100.0f * progress);
@@ -318,14 +318,6 @@ void draw()
 	{
 		camera.set_exp(exp_comp);
 		camera.copy_frame_buffer(frame_buffer);
-
-		char buffer[2048];
-		float progress = (float)path_tracer.tiles_rendered * PathTracer::Tile::SIZE / camera.res.x / camera.res.y;
-		sprintf_s(buffer, "[ %0.0fmm | f%0.1f | %+0.1f ]    [ %s | %ds ]    [ %0.2f%% ]",
-			focal_length, powf(2.0f, aperature_index * 0.5f), exp_comp,
-			mode_name[PathTracer::BPT].c_str(), samples,
-			100.0f);
-		glutSetWindowTitle(buffer);
 	}
 	display_framebuffer();
 }
@@ -376,7 +368,7 @@ int main(int argc, char* argv[])
 	tbb::task_arena::constraints arena_constraints;
 	//arena_constraints.set_max_concurrency(18);
 	//arena_constraints.set_max_threads_per_core(1);
-	//arena_constraints.set_core_type(tbb::info::core_types().back());
+	arena_constraints.set_core_type(tbb::info::core_types().back());
 
 	tbb::task_arena(arena_constraints).execute([&]
 	{

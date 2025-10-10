@@ -4,6 +4,7 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 	mesh(file_path, file_name), ev_map(ev_file_path)
 {
 	if(mesh.mtl_lib != "") load_mtl((file_path + mesh.mtl_lib).c_str(), texture_path);
+	printf("\n");
 
 	std::vector<glm::vec3> radiances;
 	for(uint i = 0; i < mesh.size(); ++i)
@@ -17,6 +18,7 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 
 	CWBVH cwbvh(mesh, "bvh.cache");
 	nodes = cwbvh.nodes;
+	printf("\n");
 
 	volume_materials.resize(16);
 	volume.density = 0.02f;
@@ -28,39 +30,33 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 
 void MeshLight::build(const Mesh& mesh, const std::vector<glm::vec3>& radiance)
 {
-	Mesh light_mesh;
-	light_mesh.vertices = mesh.vertices;
+	_mesh.vertices = mesh.vertices;
 
 	for(uint i = 0; i < mesh.size(); ++i)
 		if(glm::length2(radiance[i]) > 0.0f)
 		{
-			light_mesh.vertex_indices.push_back(mesh.vertex_indices[i]);
-			light_mesh.material_indices.push_back(i);
+			_mesh.vertex_indices.push_back(mesh.vertex_indices[i]);
+			_mesh.material_indices.push_back(i);
 		}
 
-	if(light_mesh.size() == 0) return;
+	if(_mesh.size() == 0) return;
 
-	CWBVH cwbvh(light_mesh);
+	CWBVH cwbvh(_mesh);
 	_nodes = cwbvh.nodes;
+	printf("\n");
 
-	for(uint32_t i = 0; i < light_mesh.size(); ++i)
+	for(uint32_t i = 0; i < _mesh.size(); ++i)
 	{
-		uint index = light_mesh.material_indices[i];
+		uint index = _mesh.material_indices[i];
 		_lights.emplace_back();
 		_lights.back().color = radiance[index];
+		_mesh.material_indices[i] = i;
 	}
-
-	for(uint i = 0; i < cwbvh.nodes.size(); ++i)
-	{
-		if(cwbvh.nodes[i].is_int) continue;
-		uint index = cwbvh.nodes[i].prim_id;
-		_lights[index].node_id = i;
-	}	
 
 	float pdf_sum = 0.0f;
 	for(uint i = 0; i < _lights.size(); ++i)
 	{
-		float area = _nodes[_lights[i].node_id].tri.area();
+		float area = _mesh.get_triangle(i).area();
 		float pdf = area * ::luminance(_lights[i].color);
 
 		_lights[i].pdf = pdf;
@@ -70,7 +66,7 @@ void MeshLight::build(const Mesh& mesh, const std::vector<glm::vec3>& radiance)
 
 	for(uint i = 0; i < _lights.size(); ++i)
 	{
-		float area = _nodes[_lights[i].node_id].tri.area();
+		float area = _mesh.get_triangle(i).area();
 		_cdf[i] *= 1.0f / pdf_sum;
 		_lights[i].pdf *= 1.0f / (pdf_sum * area);
 	}
@@ -88,14 +84,14 @@ MeshLight::Sample MeshLight::sample(RandomNumberGenerator& rng) const
 	float sr0 = fast_sqrtf(r[0]);
 	glm::vec2 bc(1.0 - sr0, r[1] * sr0);
 
-	const Triangle& tri = _nodes[_lights[index].node_id].tri;
+	const Triangle& tri = _mesh.get_triangle(index);
 	glm::vec3 sp = tri.vrts[0] * bc[0] + tri.vrts[1] * bc[1] + tri.vrts[2] * (1.0f - bc[0] - bc[1]);
 
 	Sample s;
 	s.color = _lights[index].color;
 	s.p = sp;
 	s.gn = tri.gn();
-	s.node_id = _lights[index].node_id;
+	s.light_id = index;
 	s.pdf = _lights[index].pdf;
 	return s;
 }
@@ -106,10 +102,10 @@ MeshLight::Light MeshLight::light(const Hit& hit) const
 	return _lights[hit.id];
 }
 
-bool MeshLight::intersect(const Ray& ray, Hit& hit, uint node_id) const
+bool MeshLight::intersect(const Ray& ray, Hit& hit, uint light_id) const
 {
 	if(!valid) return false;
-	if(node_id != ~0u) return ::intersect(_nodes[node_id].tri, ray, hit, 0);
+	if(light_id != ~0u) return ::intersect(_mesh.get_triangle(light_id), ray, hit, 0);
 	return ::intersect(_nodes.data(), ray, hit, 0);
 }
 

@@ -82,7 +82,9 @@ public:
 			{
 				uint32_t : 1;
 				uint32_t prim_id : 31;
-				Triangle tri;
+				uint8_t prim_cnt;
+				uint8_t inds[6];
+				glm::vec3 vrts[4];
 			};
 		};
 
@@ -97,10 +99,10 @@ public:
 		BVH::BuildArgs args;
 		args.cache_path = cache_path;
 		args.width = WIDTH;
-		args.max_prims = 1;
 		args.build_method = BVH::SAH;
-		args.collapse_method = BVH::DYNAMIC;
+		args.max_prims = BVH::PAIR;
 		args.leaf_cost = BVH::CONSTANT;
+		args.collapse_method = BVH::DYNAMIC;
 
 		BVH bvh(mesh, args);
 
@@ -142,9 +144,8 @@ public:
 			}
 			else
 			{
-				nodes[assignments[i]].is_int = 0;
-				nodes[assignments[i]].prim_id = bvh_node.ptr.prim_idx;
-				nodes[assignments[i]].tri = mesh.get_triangle(bvh_node.ptr.prim_idx);
+				if(!compress(mesh, bvh_node.ptr.prim_idx, bvh_node.ptr.prim_cnt, nodes[assignments[i]]))
+					printf("Error could not compress %d\n", i);
 			}
 		}
 
@@ -157,7 +158,7 @@ public:
 			}
 			else
 			{
-				total_tris++;
+				total_tris += nodes[i].prim_cnt;
 				total_leaf++;
 			}
 		}
@@ -220,9 +221,81 @@ public:
 		}
 		return true;
 	}
+
+	static bool compress(const Mesh& mesh, uint prim_idx, uint prim_cnt, CWBVH::Node& cwnode)
+	{
+		if(prim_cnt > 2) return false;
+
+		glm::uvec3 index_buffer[2];
+		for(uint i = 0; i < prim_cnt; ++i)
+			index_buffer[i] = mesh.vertex_indices[prim_idx + i];
+
+		uint num_vrts = 0;
+		glm::vec3 vertex_buffer[4];
+		std::map<uint, uint> vertex_map;
+		for(uint i = 0; i < prim_cnt; ++i)
+		{
+			for(uint j = 0; j < 3; ++j)
+			{
+				uint vertex_index = index_buffer[i][j];
+				if(!vertex_map.count(vertex_index) > 0)
+				{
+					if(num_vrts >= 4) return false;
+					vertex_map[vertex_index] = num_vrts;
+					vertex_buffer[num_vrts] = mesh.vertices[vertex_index];
+					num_vrts++;
+				}
+				index_buffer[i][j] = vertex_map[vertex_index];
+			}
+		}
+
+		for(uint i = 0; i < prim_cnt; ++i)
+		{
+			cwnode.inds[i * 3 + 0] = index_buffer[i][0];
+			cwnode.inds[i * 3 + 1] = index_buffer[i][1];
+			cwnode.inds[i * 3 + 2] = index_buffer[i][2];
+		}
+
+		for(uint i = 0; i < num_vrts; ++i)
+			cwnode.vrts[i] = vertex_buffer[i];
+
+		cwnode.is_int = 0;
+		cwnode.prim_id = prim_idx;
+		cwnode.prim_cnt = prim_cnt;
+
+		return true;
+	}
 };
 
-inline __m256 intersect(const CWBVH::Node& node, const glm::vec3& ood, const glm::vec3& rcpd, float t_min, float t_max)
+inline bool intersect(const Triangle& tri, const Ray& ray, Hit& hit, uint flags) noexcept
+{
+	const glm::vec3 e0 = tri.vrts[2] - tri.vrts[1];
+	const glm::vec3 e1 = tri.vrts[0] - tri.vrts[2];
+	const glm::vec3 e2 = tri.vrts[1] - tri.vrts[0];
+
+	glm::vec3 gn = glm::cross(e0, e1);
+	float gn_dot_d = glm::dot(gn, ray.d);
+	if((abs(gn_dot_d) < 1.0e-6f) || ((flags & CULL_BACK) && gn_dot_d > 0.0f) || ((flags & CULL_FRONT) && gn_dot_d < 0.0f)) return false;
+
+	glm::vec3 bc;
+	glm::vec3 d = (gn_dot_d > 0.0f) ? -ray.d : ray.d;
+	bc[0] = glm::dot(glm::cross(e0, tri.vrts[1] - ray.o), d);
+	bc[1] = glm::dot(glm::cross(e1, tri.vrts[2] - ray.o), d);
+	bc[2] = glm::dot(glm::cross(e2, tri.vrts[0] - ray.o), d);
+
+	if((bc[0] < 0.0f) || (bc[1] < 0.0f) || (bc[2] < 0.0f)) return false;
+
+	float t = glm::dot(gn, tri.vrts[0] - ray.o) / gn_dot_d;
+	if(t <= ray.t_min || t >= hit.t) return false;
+
+	hit.t = t;
+	hit.bc = glm::vec2(bc) / (bc[0] + bc[1] + bc[2]);
+	hit.ff = gn_dot_d <= 0.0f;
+	hit.gn = glm::normalize(hit.ff ? gn : -gn);
+	return true;
+}
+
+inline static __m256 intersect(const CWBVH::Node& node, const glm::vec3& ood, const glm::vec3& rcpd, float t_min, float t_max) noexcept
 {
 	__m256 px = _mm256_set1_ps(as_f32(node.exts[0].anchor << 8));
 	__m256 py = _mm256_set1_ps(as_f32(node.exts[1].anchor << 8));
@@ -262,35 +335,20 @@ inline __m256 intersect(const CWBVH::Node& node, const glm::vec3& ood, const glm
 	return hit_t;
 }
 
-inline bool intersect(const Triangle& tri, const Ray& ray, Hit& hit, uint flags)
+inline bool intersect(const CWBVH::Node& node, const Ray& ray, Hit& hit, uint flags) noexcept
 {
-	const glm::vec3 e0 = tri.vrts[2] - tri.vrts[1];
-	const glm::vec3 e1 = tri.vrts[0] - tri.vrts[2];
-	const glm::vec3 e2 = tri.vrts[1] - tri.vrts[0];
-
-	glm::vec3 gn = glm::cross(e0, e1);
-	float gn_dot_d = glm::dot(gn, ray.d);
-
-	if(abs(gn_dot_d) < 1.0e-6f) return false;
-	if((flags & CULL_BACK) && gn_dot_d > 0.0f) return false;
-	if((flags & CULL_FRONT) && gn_dot_d < 0.0f) return false;
-
-	glm::vec3 bc;
-	bc[0] = glm::dot(glm::cross(e0, tri.vrts[1] - ray.o), ray.d);
-	bc[1] = glm::dot(glm::cross(e1, tri.vrts[2] - ray.o), ray.d);
-	bc[2] = glm::dot(glm::cross(e2, tri.vrts[0] - ray.o), ray.d);
-
-	if(gn_dot_d > 0.0f) bc = -bc;
-	if(bc[0] < 0.0f || bc[1] < 0.0f || bc[2] < 0.0f) return false;
-
-	float t = glm::dot(gn, tri.vrts[0] - ray.o) / gn_dot_d;
-	if(t <= ray.t_min || t >= hit.t) return false;
-
-	hit.t = t;
-	hit.bc = glm::vec2(bc) / (bc[0] + bc[1] + bc[2]);
-	hit.ff = gn_dot_d <= 0.0f;
-	hit.gn = glm::normalize(hit.ff ? gn : -gn);
-	return true;
+	bool is_hit = false;
+	for(uint i = 0; i < node.prim_cnt; ++i)
+	{
+		Triangle tri(node.vrts[node.inds[i * 3 + 0]], node.vrts[node.inds[i * 3 + 1]], node.vrts[node.inds[i * 3 + 2]]);
+		if(intersect(tri, ray, hit, flags))
+		{
+			hit.id = node.prim_id + i;
+			if(flags & ACCEPT_FIRST) return true;
+			is_hit = true;
+		}
+	}
+	return is_hit;
 }
 
 inline bool intersect(const CWBVH::Node* packed_nodes, const Ray& ray, Hit& hit, uint flags = 0)
@@ -346,12 +404,9 @@ inline bool intersect(const CWBVH::Node* packed_nodes, const Ray& ray, Hit& hit,
 		}
 		else
 		{
-			if(intersect(node.tri, ray, hit, flags))
-			{
+			if(intersect(node, ray, hit, flags))
 				if(flags & ACCEPT_FIRST) return true;
-				is_hit = true;
-				hit.id = node.prim_id;
-			}
+				else                   is_hit = true;
 		}
 	}
 	while(node_stack_size);

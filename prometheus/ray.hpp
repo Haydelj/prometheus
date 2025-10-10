@@ -19,8 +19,8 @@ struct Hit
 	float t{T_MAX};
 	uint id{~0u};
 	glm::vec2 bc{0.0f};
-	uint8_t ff{0};
 	glm::vec3 gn{0.0f};
+	uint8_t ff{0};
 	
 	Hit() = default;
 	Hit(Ray ray) : t(ray.t_max) {};

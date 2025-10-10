@@ -22,7 +22,7 @@
     <ClInclude Include="aabb.hpp" />
     <ClInclude Include="bvh.hpp" />
     <ClInclude Include="color.hpp" />
-    <ClInclude Include="intersect-opt.hpp" />
+    <ClInclude Include="cwbvh.hpp" />
     <ClInclude Include="mesh.hpp" />
     <ClInclude Include="path-tracer.hpp" />
     <ClInclude Include="random-number-generator.hpp" />

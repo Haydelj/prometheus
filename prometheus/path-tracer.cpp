@@ -23,6 +23,7 @@ void PathTracer::render(uint mode, uint8_t* frame_buffer)
 
 	tbb::parallel_for(tbb::blocked_range<int>::blocked_range(0, num_tiles), [&](tbb::blocked_range<int> r)
 	{
+		uint ray_cnt = 0;
 		for(uint tile_index = r.begin(); tile_index < r.end(); ++tile_index)
 		{
 			Tile tile;
@@ -36,22 +37,26 @@ void PathTracer::render(uint mode, uint8_t* frame_buffer)
 				for(uint yo = 0; yo < Tile::HEIGHT; ++yo)
 					for(uint xo = 0; xo < Tile::WIDTH; ++xo)
 						_ray_cast(frame_buffer, tile.x + xo, tile.y + yo);
+				ray_cnt += Tile::WIDTH * Tile::HEIGHT;
 			}
 			else if(mode == RIS || mode == RESTIR)
 			{
 				for(uint yo = 0; yo < Tile::HEIGHT; ++yo)
 					for(uint xo = 0; xo < Tile::WIDTH; ++xo)
 						_restir(frame_buffer, tile.x + xo, tile.y + yo, mode == RESTIR, nullptr);
+
+				ray_cnt += Tile::WIDTH * Tile::HEIGHT * 2;
 			}
 			else if(mode == PT || mode == BPT)
 			{
 				for(uint yo = 0; yo < Tile::HEIGHT; ++yo)
 					for(uint xo = 0; xo < Tile::WIDTH; ++xo)
-						_path_trace(frame_buffer, tile.x + xo, tile.y + yo, mode == BPT);
+						_path_trace(frame_buffer, tile.x + xo, tile.y + yo, mode == BPT, ray_cnt);
 			}
 
-			tiles_rendered++;
+			if(frames_accumulated == 0) tiles_rendered++;
 		}
+		rays_traced += ray_cnt;
 	});
 
 	frames_accumulated++;
@@ -323,7 +328,7 @@ void PathTracer::_restir(uint8_t* frame_buffer, uint x, uint y, bool use_restir,
 
 #include "volume.hpp"
 
-void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y, bool use_nee = false)
+void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y, bool use_nee, uint& ray_cnt)
 {
 	Camera& camera = *_camera;
 	Scene& scene = *_scene;
@@ -343,7 +348,7 @@ void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y, bool use_nee
 
 		for (uint j = 0; true; ++j)
 		{
-			Hit hit(ray);
+			Hit hit(ray); ray_cnt++;
 			bool intersected = scene.intersect(ray, hit);
 			intersected = volume.intersect(ray, hit, rng) || intersected;
 			if(intersected)
@@ -377,8 +382,8 @@ void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y, bool use_nee
 					glm::vec3 swi = glm::normalize(s.p - p);
 					if(glm::length2(interaction.n) == 0.0f || glm::dot(interaction.n, swi) > 0.0f)
 					{
-						Hit h;
-						if(light.intersect(Ray(p, swi), h, s.node_id) && !scene.intersect(Ray(p, swi), h, ACCEPT_FIRST))
+						Hit h; ray_cnt++;
+						if(light.intersect(Ray(p, swi), h, s.light_id) && !scene.intersect(Ray(p, swi), h, ACCEPT_FIRST))
 						{
 							float pdf = s.pdf * (h.t * h.t) / abs(glm::dot(h.gn, swi));
 							float weight = balance_heuristic(pdf, interaction.pdf(wo, swi));
@@ -392,7 +397,7 @@ void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y, bool use_nee
 					EVMap::Sample s = ev.sample(rng);
 					if(glm::dot(interaction.n, s.wi) > 0.0f)
 					{
-						Hit h;
+						Hit h; ray_cnt++;
 						if(!scene.intersect(Ray(p, s.wi), h, ACCEPT_FIRST))
 						{
 							float weight = balance_heuristic(s.pdf, interaction.pdf(wo, s.wi));

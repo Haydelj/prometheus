@@ -6,7 +6,7 @@
 #include "interaction.hpp"
 #include "ray.hpp"
 #include "volume.hpp"
-#include "intersect-opt.hpp"
+#include "cwbvh.hpp"
 
 
 class MeshLight
@@ -18,7 +18,7 @@ public:
 		glm::vec3 p{0.0f};
 		glm::vec3 gn{0.0f};
 		float pdf{0.0f};
-		uint node_id{~0u};
+		uint light_id{~0u};
 		glm::vec3 radiance() { return color; }
 	};
 
@@ -26,7 +26,6 @@ public:
 	{
 		glm::vec3 color{0.0f};
 		float pdf{0.0f};
-		uint node_id{~0u};
 		glm::vec3 radiance() { return color; }
 	};
 
@@ -36,6 +35,7 @@ private:
 	std::vector<float> _cdf;
 	std::vector<Light> _lights;
 	std::vector<CWBVH::Node> _nodes;
+	Mesh _mesh;
 
 public:
 	MeshLight() {};

@@ -397,3 +397,5 @@ FodyWeavers.xsd
 #*.mtl
 /prometheus/output
 /prometheus/res
+/prometheus/VTune Profiler Results/prometheus
+/GPUCache
