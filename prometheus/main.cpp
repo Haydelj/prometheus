@@ -39,7 +39,7 @@ std::chrono::steady_clock::time_point key_press_time[256];
 uint key_press_duration[256];
 
 float exp_comp = 0.0f;
-float focal_length = 50.0f;
+int focal_length_index = 10;
 int aperature_index = 6;
 
 bool reset_accumulation = false;
@@ -194,8 +194,8 @@ void mouse_wheel(int button, int dir, int x, int y)
 	else
 	{
 		reset_accumulation = true;
-		focal_length += dir;
-		focal_length = std::max(16.0f, focal_length);
+		aperature_index += dir;
+		aperature_index = glm::clamp(aperature_index, 0, 100);
 	}
 }
 
@@ -237,6 +237,8 @@ void draw()
 
 		for(uint i = 0; i < 256; ++i)
 			key_press_duration[i] = 0;
+
+		float focal_length = round(powf(2.0f, aperature_index * 0.1f));
 
 		if(glm::length2(mouse_delta) > 0.0f) reset_accumulation = true;
 		mouse_delta /= (32.0f * focal_length);
@@ -304,6 +306,8 @@ void draw()
 			render_state = COMPLETE;
 		}
 
+		float focal_length = round(powf(2.0f, aperature_index * 0.1f));
+
 		char buffer[2048];
 		float progress = (float)path_tracer.tiles_rendered * PathTracer::Tile::SIZE / camera.res.x / camera.res.y;
 		sprintf_s(buffer, "[ %0.0fmm | f/%0.2g | %+0.1f ]    [ %s | %ds/p ]    [ %0.2f%% ]",
@@ -368,7 +372,7 @@ int main(int argc, char* argv[])
 	tbb::task_arena::constraints arena_constraints;
 	//arena_constraints.set_max_concurrency(18);
 	//arena_constraints.set_max_threads_per_core(1);
-	arena_constraints.set_core_type(tbb::info::core_types().back());
+	//arena_constraints.set_core_type(tbb::info::core_types().back());
 
 	tbb::task_arena(arena_constraints).execute([&]
 	{

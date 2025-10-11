@@ -21,7 +21,8 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 	printf("\n");
 
 	volume_materials.resize(16);
-	volume.density = 0.02f;
+	volume.density = 0.03f;
+	volume.rcp_density = 1.0f / volume.density;
 	volume.id = 0xfffffff0;
 	volume_materials[0].model = MEI;
 	volume_materials[0].anisotropy = 0.85f;
@@ -404,7 +405,7 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 				if (texture_index_map.find(str) == texture_index_map.end())
 				{
 					texture_index_map[str] = textures.size();
-					textures.emplace_back(str, true);
+					textures.emplace_back(str);
 				}
 
 				surface_materials.back().use_cm = 1;
@@ -416,7 +417,7 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 				if (texture_index_map.find(str) == texture_index_map.end())
 				{
 					texture_index_map[str] = textures.size();
-					textures.emplace_back(str, false);
+					textures.emplace_back(str);
 				}
 
 				surface_materials.back().use_rm = 1;
@@ -428,7 +429,7 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 				if(texture_index_map.find(str) == texture_index_map.end())
 				{
 					texture_index_map[str] = textures.size();
-					textures.emplace_back(str, false);
+					textures.emplace_back(str);
 				}
 
 				surface_materials.back().use_mm = 1;
@@ -446,7 +447,7 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 				if (texture_index_map.find(str) == texture_index_map.end())
 				{
 					texture_index_map[str] = textures.size();
-					textures.emplace_back(str, false);
+					textures.emplace_back(str);
 				}
 			
 				surface_materials.back().use_nm = 1;
@@ -569,7 +570,11 @@ Interaction Scene::get_interaction(const Ray& ray, const Hit& hit)
 			interaction.color = material.color;
 			interaction.roughness = material.roughness;
 			interaction.metalness = material.metalness;
-			if(material.use_cm) interaction.color = textures[material.cm_index].sample(uv);
+			if(material.use_cm)
+			{
+				interaction.color = textures[material.cm_index].sample(uv);
+				interaction.color *= interaction.color; //aprox gamma
+			}
 			if(material.use_rm) interaction.roughness = textures[material.rm_index].sample(uv)[0];
 			if(material.use_mm) interaction.metalness = textures[material.mm_index].sample(uv)[0];
 			interaction.ior_o = 1.0f;

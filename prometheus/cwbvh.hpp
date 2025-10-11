@@ -20,16 +20,6 @@ static float f32_to_bf24(float f)
 	return *(float*)&u;
 }
 
-static uint as_u32(float f)
-{
-	return *(uint*)&f;
-}
-
-static float as_f32(uint u)
-{
-	return *(float*)&u;
-}
-
 union float32_bf
 {
 	struct

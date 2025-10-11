@@ -2,8 +2,6 @@
 #include "stdafx.hpp"
 #include "color.hpp"
 
-
-
 class LDRTexture
 {
 private:
@@ -18,7 +16,6 @@ private:
 	Texel* _pixels{nullptr};
 	int _width{0};
 	int _height{0};
-	bool _use_gamma{false};
 
 	glm::vec3 read(const glm::ivec2& iuv) const
 	{
@@ -37,12 +34,11 @@ private:
 	glm::vec3 read_nearest(const glm::vec2& uv) const
 	{
 		glm::vec3 v = read(get_nearest(uv));
-		if (_use_gamma) v = gamma_to_linear(v);
 		return v;
 	}
 
 public:
-	LDRTexture(std::string filename, bool srgb = false) : _use_gamma(srgb)
+	LDRTexture(std::string filename)
 	{
 		printf("Loading: %s\r", filename.c_str());
 		int comp;
@@ -56,7 +52,6 @@ public:
 	{
 		_width = other._width;
 		_height = other._height;
-		_use_gamma = other._use_gamma;
 		_pixels = (Texel*)malloc(sizeof(Texel) * _width * _height);
 		if(_pixels && other._pixels)
 			std::memcpy(_pixels, other._pixels, sizeof(Texel) * _width * _height);
@@ -82,16 +77,8 @@ public:
 		glm::vec2 ic = glm::fract(_uv + glm::vec2(0.5f));
 		glm::vec3 s0 = glm::mix(s00, s01, ic.y);
 		glm::vec3 s1 = glm::mix(s10, s11, ic.y);
+
 		return glm::mix(s0, s1, ic.x);
-	}
-
-	glm::vec3 sample_bulb(const glm::vec2& uv)
-	{
-		glm::vec2 _uv = uv * glm::vec2(_width, _height);
-		glm::vec2 d = glm::fract(_uv - glm::vec2(0.5f));
-		if(glm::length2(d) > (0.2)) return glm::vec3(0.0f);
-		else                        return read_nearest(_uv);
-
 	}
 };
 

@@ -3,12 +3,13 @@
 
 #include "ray.hpp"
 #include "random-number-generator.hpp"
-
+#include <bit>   // C++20
 
 class Volume
 {
 public:
 	float density;
+	float rcp_density;
 	float max_depth{20.0f};
 	uint id;
 
@@ -23,7 +24,7 @@ public:
 		if (density == 0.0f) return false;
 
 #if 1
-		float t_volume = -std::logf(rng.randf()) / density;
+		float t_volume = -fast_lnf(rng.randf()) * rcp_density;
 		if (t_volume > hit.t || t_volume > max_depth) return false;
 
 		hit.t = t_volume;
