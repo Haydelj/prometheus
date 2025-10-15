@@ -20,8 +20,8 @@ const uint interactive_height = static_cast<uint>((interactive_width * aspect_he
 //Scene scene("./res/", "porsche964.obj", "./res/textures/", "./res/textures/kloofendal_48d_partly_cloudy_puresky_4k.hdr");
 //Scene scene("./res/", "v8.obj", "./res/textures/");
 //Scene scene("./res/", "s-91x-pegasus.obj", "./res/textures/");
-Scene scene("./res/", "spacesuite.obj", "./res/textures/");
-//Scene scene("./res/", "cornell-box.obj", "./res/textures/");
+//Scene scene("./res/", "spacesuite.obj", "./res/textures/");
+Scene scene("./res/", "cornell-scene.obj", "./res/textures/");
 //Scene scene("./res/", "cards.obj", "./res/textures/");
 Camera camera({interactive_width, interactive_height}, {aspect_width <= aspect_height ? sensor_size :  sensor_size * aspect_width / aspect_height,  aspect_height <= aspect_width ? sensor_size : sensor_size * aspect_height / aspect_width }, 50.0f, 1.4f);
 glm::vec3 up(0.0f, 1.0f, 0.0f);
@@ -39,7 +39,7 @@ std::chrono::steady_clock::time_point key_press_time[256];
 uint key_press_duration[256];
 
 float exp_comp = 0.0f;
-int focal_length_index = 10;
+float focal_length = 40;
 int aperature_index = 6;
 
 bool reset_accumulation = false;
@@ -175,13 +175,7 @@ void cursor_movment(int x, int y)
 
 void mouse_wheel(int button, int dir, int x, int y)
 {
-	if(key_state['x'])
-	{
-		reset_accumulation = true;
-		aperature_index += dir;
-		aperature_index = glm::clamp(aperature_index, 0, 10);
-	}
-	else if(key_state['e'])
+	if(key_state['e'])
 	{
 		reset_accumulation = true;
 		exp_comp += 0.333333f * dir;
@@ -195,7 +189,7 @@ void mouse_wheel(int button, int dir, int x, int y)
 	{
 		reset_accumulation = true;
 		aperature_index += dir;
-		aperature_index = glm::clamp(aperature_index, 0, 100);
+		aperature_index = glm::clamp(aperature_index, 0, 10);
 	}
 }
 
@@ -237,8 +231,6 @@ void draw()
 
 		for(uint i = 0; i < 256; ++i)
 			key_press_duration[i] = 0;
-
-		float focal_length = round(powf(2.0f, aperature_index * 0.1f));
 
 		if(glm::length2(mouse_delta) > 0.0f) reset_accumulation = true;
 		mouse_delta /= (32.0f * focal_length);
@@ -305,8 +297,6 @@ void draw()
 			//camera.save_frame_buffer(dng_path + dng_name);
 			render_state = COMPLETE;
 		}
-
-		float focal_length = round(powf(2.0f, aperature_index * 0.1f));
 
 		char buffer[2048];
 		float progress = (float)path_tracer.tiles_rendered * PathTracer::Tile::SIZE / camera.res.x / camera.res.y;

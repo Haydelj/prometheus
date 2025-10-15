@@ -17,7 +17,7 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 	mesh_light.build(mesh, radiances);
 
 	CWBVH cwbvh(mesh, "bvh.cache");
-	nodes = cwbvh.nodes;
+	bvh = cwbvh;
 	printf("\n");
 
 	volume_materials.resize(16);
@@ -25,7 +25,7 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 	volume.rcp_density = 1.0f / volume.density;
 	volume.id = 0xfffffff0;
 	volume_materials[0].model = MEI;
-	volume_materials[0].anisotropy = 0.85f;
+	volume_materials[0].anisotropy = 0.9f;
 	volume_materials[0].albedo = glm::vec3(1.0f);
 }
 
@@ -43,7 +43,7 @@ void MeshLight::build(const Mesh& mesh, const std::vector<glm::vec3>& radiance)
 	if(_mesh.size() == 0) return;
 
 	CWBVH cwbvh(_mesh);
-	_nodes = cwbvh.nodes;
+	_bvh = cwbvh;
 	printf("\n");
 
 	for(uint32_t i = 0; i < _mesh.size(); ++i)
@@ -107,7 +107,7 @@ bool MeshLight::intersect(const Ray& ray, Hit& hit, uint light_id) const
 {
 	if(!valid) return false;
 	if(light_id != ~0u) return ::intersect(_mesh.get_triangle(light_id), ray, hit, 0);
-	return ::intersect(_nodes.data(), ray, hit, 0);
+	return ::intersect(_bvh, ray, hit, 0);
 }
 
 
@@ -507,7 +507,7 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 
 bool Scene::intersect(const Ray& ray, Hit& hit, uint flags)
 {
-	return ::intersect(nodes.data(), ray, hit, flags);
+	return ::intersect(bvh, ray, hit, flags);
 }
 
 static glm::vec3 fix_normal(const glm::vec3& v, const glm::vec3& n)

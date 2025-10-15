@@ -23,6 +23,7 @@
     <ClInclude Include="bvh.hpp" />
     <ClInclude Include="color.hpp" />
     <ClInclude Include="cwbvh.hpp" />
+    <ClInclude Include="cwbvh2.hpp" />
     <ClInclude Include="mesh.hpp" />
     <ClInclude Include="path-tracer.hpp" />
     <ClInclude Include="random-number-generator.hpp" />
