@@ -20,8 +20,8 @@ const uint interactive_height = static_cast<uint>((interactive_width * aspect_he
 //Scene scene("./res/", "porsche964.obj", "./res/textures/", "./res/textures/kloofendal_48d_partly_cloudy_puresky_4k.hdr");
 //Scene scene("./res/", "v8.obj", "./res/textures/");
 //Scene scene("./res/", "s-91x-pegasus.obj", "./res/textures/");
-Scene scene("./res/", "spacesuite.obj", "./res/textures/");
-//Scene scene("./res/", "cornell-box.obj", "./res/textures/");
+//Scene scene("./res/", "spacesuite.obj", "./res/textures/");
+Scene scene("./res/", "cornell-box.obj", "./res/textures/");
 //Scene scene("./res/", "cards.obj", "./res/textures/");
 Camera camera({interactive_width, interactive_height}, {aspect_width <= aspect_height ? sensor_size :  sensor_size * aspect_width / aspect_height,  aspect_height <= aspect_width ? sensor_size : sensor_size * aspect_height / aspect_width }, 50.0f, 1.4f);
 glm::vec3 up(0.0f, 1.0f, 0.0f);
