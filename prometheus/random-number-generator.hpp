@@ -22,6 +22,7 @@ public:
 	glm::vec3 sample_sphere();
 	float sample_gaussian();
 	glm::vec2 sample_gaussian_2d();
+	glm::vec2 sample_aperature();
 	uint sample_cdf(const std::vector<float>& cdf);
 
 private:

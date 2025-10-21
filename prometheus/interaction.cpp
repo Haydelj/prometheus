@@ -218,7 +218,9 @@ Interaction::Sample Interaction::sample(const glm::vec3& wo, RandomNumberGenerat
 		float f = f_schlick(n, wo, r0);
 		if(rng.randf() >= f)
 		{
-			s.wi = glm::refract(-wo, n, ior_o / ior_i);
+			//s.wi = glm::refract(-wo, n, ior_o / ior_i);
+			s.wi = -wo;
+			s.refl_pdf = glm::vec3(0.2f);
 			if(glm::length2(s.wi) > 0.0f) return s;
 		}
 		s.wi = glm::reflect(-wo, n);
