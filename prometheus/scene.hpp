@@ -20,6 +20,7 @@ public:
 		float pdf{0.0f};
 		uint light_id{~0u};
 		glm::vec3 radiance() { return color; }
+		float radiance(uint lambda) { return ::radiance(color, lambda); }
 	};
 
 	struct Light
@@ -27,6 +28,7 @@ public:
 		glm::vec3 color{0.0f};
 		float pdf{0.0f};
 		glm::vec3 radiance() { return color; }
+		float radiance(uint lambda) { return ::radiance(color, lambda); }
 	};
 
 	bool valid{false};
@@ -56,8 +58,8 @@ public:
 		glm::vec3 color{0.0f};
 		float pdf{0.0f};
 
-		float radiance(uint lambda) { return ::radiance(color, lambda); }
 		glm::vec3 radiance() { return color; }
+		float radiance(uint lambda) { return ::radiance(color, lambda); }
 	};
 
 	bool valid{false};
@@ -84,22 +86,10 @@ public:
 		uint8_t use_cm : 1;
 		uint8_t use_rm : 1;
 		uint8_t use_mm : 1;
-		uint nm_index;
-		union
-		{
-			glm::vec3 color;
-			uint cm_index;
-		};
-		union
-		{
-			float roughness;
-			uint rm_index;
-		};
-		union
-		{
-			float metalness;
-			uint mm_index;
-		};
+		LDRTexture texture;
+		glm::vec3 color;
+		float roughness;
+		float metalness;
 		float ior;
 
 		SurfaceMaterial()
@@ -109,7 +99,6 @@ public:
 			use_cm = 0;
 			use_rm = 0;
 			use_mm = 0;
-			nm_index = 0;
 			color = glm::vec3(1.0f);
 			roughness = 0.0f;
 			metalness = 0.0f;

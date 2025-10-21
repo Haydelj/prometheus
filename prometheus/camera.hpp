@@ -10,7 +10,7 @@ class Camera
 public:
 	glm::vec2 sensor_size;
 	glm::uvec2 res;
-	std::vector<glm::vec3> radiance_buffer;
+	std::vector<glm::vec3> cmos_buffer;
 	std::vector<glm::vec3> albedo_buffer;
 	float exp{2.0f};
 	float iso{100.0f};
@@ -41,7 +41,7 @@ public:
 	}
 	void set_sensor_res(const glm::uvec2& sensor_res) { 
 		this->res = sensor_res; 
-		radiance_buffer.resize(sensor_res.x * sensor_res.y);
+		cmos_buffer.resize(sensor_res.x * sensor_res.y);
 		albedo_buffer.resize(sensor_res.x * sensor_res.y); 
 	}
 

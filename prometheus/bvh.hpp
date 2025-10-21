@@ -198,12 +198,14 @@ private:
 		std::vector<glm::uvec3> tmp_vrt_inds(mesh.vertex_indices);
 		std::vector<glm::uvec3> tmp_nrml_inds(mesh.normal_indices);
 		std::vector<glm::uvec3> tmp_txcd_inds(mesh.tex_coord_indices);
+		std::vector<glm::uvec3> tmp_tang_inds(mesh.tangent_indices);
 		std::vector<uint>       tmp_mat_inds(mesh.material_indices);
 		for(uint32_t i = 0; i < bld_objs.size(); ++i)
 		{
 			mesh.vertex_indices[i] = tmp_vrt_inds[bld_objs[i].index];
 			if(!tmp_nrml_inds.empty()) mesh.normal_indices[i] = tmp_nrml_inds[bld_objs[i].index];
 			if(!tmp_txcd_inds.empty()) mesh.tex_coord_indices[i] = tmp_txcd_inds[bld_objs[i].index];
+			if(!tmp_tang_inds.empty()) mesh.tangent_indices[i] = tmp_tang_inds[bld_objs[i].index];
 			if(!tmp_mat_inds.empty()) mesh.material_indices[i] = tmp_mat_inds[bld_objs[i].index];
 			bld_objs[i].index = i;
 		}

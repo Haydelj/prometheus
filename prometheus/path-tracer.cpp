@@ -310,20 +310,20 @@ void PathTracer::_restir(uint8_t* frame_buffer, uint x, uint y, bool use_restir,
 		g_buffer0[index] = G();
 	}
 
-	//copy_pixel(camera.tonemap(radiance), &frame_buffer[index * 4]);
+	copy_pixel(camera.tonemap(radiance), &frame_buffer[index * 4]);
 
 	//if(frames_accumulated > 0)
-	if(false)
-	{
-		float sample_weight = 1.0f / (frames_accumulated + 1);
-		camera.radiance_buffer[index] = glm::mix(camera.radiance_buffer[index], radiance, sample_weight);
-	}
-	else
-	{
-		camera.radiance_buffer[index] = radiance;
-	}
+	//if(false)
+	//{
+	//	float sample_weight = 1.0f / (frames_accumulated + 1);
+	//	camera.cmos_buffer[index] = glm::mix(camera.cmos_buffer[index], radiance, sample_weight);
+	//}
+	//else
+	//{
+	//	camera.cmos_buffer[index] = radiance;
+	//}
 
-	if(frame_buffer) camera.copy_pixel(index, &frame_buffer[index * 4]);
+	//if(frame_buffer) camera.copy_pixel(index, &frame_buffer[index * 4]);
 }
 
 #include "volume.hpp"
@@ -335,15 +335,17 @@ void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y, bool use_nee
 	const Volume& volume = scene.volume;
 	const MeshLight& light = scene.mesh_light;
 	const EVMap& ev  = scene.ev_map;
+	const bool light_nee = use_nee && light.valid;
+	const bool ev_nee = use_nee && ev.valid;
 
 	uint index = x + y * camera.res.x;
 	RandomNumberGenerator rng(index + frames_accumulated * 27644437);
 
-	glm::vec3 radiance(0.0f);
+	glm::vec3 xyz(0.0f);
 	for (uint i = 0; i < samples_per_pixel; ++i)
 	{
-		glm::vec3 attenuation(1.0f);
 		float bsdf_pdf = 1.0f;
+		glm::vec3 attenuation(1.0f), radiance(0.0f);
 		Ray ray = camera.generate_ray({ x, y}, &rng); ray.d = glm::normalize(ray.d); //must be normalized to preform volume intersection
 
 		for (uint j = 0; true; ++j)
@@ -357,7 +359,7 @@ void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y, bool use_nee
 				if(interaction.type == EMISIVE)
 				{
 					float weight = 1.0f;
-					if(use_nee && j > 0)
+					if(light_nee && j > 0)
 					{
 						Hit h; light.intersect(Ray(ray.o, ray.d), h);
 						float pdf_light = light.light(h).pdf * (h.t * h.t) / abs(glm::dot(h.gn, ray.d));
@@ -376,7 +378,7 @@ void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y, bool use_nee
 				Interaction::Sample is = interaction.sample(wo, rng);
 				glm::vec3 wi = is.wi;
 				
-				if(use_nee && light.valid)
+				if(light_nee)
 				{
 					MeshLight::Sample s = light.sample(rng);
 					glm::vec3 swi = glm::normalize(s.p - p);
@@ -392,7 +394,7 @@ void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y, bool use_nee
 						}
 					}
 				}
-				if(use_nee && ev.valid)
+				if(ev_nee)
 				{
 					EVMap::Sample s = ev.sample(rng);
 					if(glm::dot(interaction.n, s.wi) > 0.0f)
@@ -417,23 +419,20 @@ void PathTracer::_path_trace(uint8_t* frame_buffer, uint x, uint y, bool use_nee
 			else
 			{
 				EVMap::Sample sample = scene.ev_map.sample(ray.d);
-				float weight = (use_nee && j > 0) ? balance_heuristic(bsdf_pdf, sample.pdf) : 1.0f;
+				float weight = (ev_nee && j > 0) ? balance_heuristic(bsdf_pdf, sample.pdf) : 1.0f;
 				radiance += weight * attenuation * sample.radiance();
 				break;
 			}
 		}
+		xyz += rgb_to_xyz(radiance);
 	}
-	radiance *= 1.0f / samples_per_pixel;
+	xyz *= 1.0f / samples_per_pixel;
 
 	if(frames_accumulated > 0)
 	{
 		float sample_weight = 1.0f / (frames_accumulated + 1);
-		camera.radiance_buffer[index] = glm::mix(camera.radiance_buffer[index], radiance, sample_weight);
+		camera.cmos_buffer[index] = glm::mix(camera.cmos_buffer[index], xyz, sample_weight);
 	}
-	else
-	{
-		camera.radiance_buffer[index] = radiance;
-	}
-
+	else camera.cmos_buffer[index] = xyz;
 	if(frame_buffer) camera.copy_pixel(index, &frame_buffer[index * 4]);
 }

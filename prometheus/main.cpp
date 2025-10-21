@@ -20,8 +20,8 @@ const uint interactive_height = static_cast<uint>((interactive_width * aspect_he
 //Scene scene("./res/", "porsche964.obj", "./res/textures/", "./res/textures/kloofendal_48d_partly_cloudy_puresky_4k.hdr");
 //Scene scene("./res/", "v8.obj", "./res/textures/");
 //Scene scene("./res/", "s-91x-pegasus.obj", "./res/textures/");
-//Scene scene("./res/", "spacesuite.obj", "./res/textures/");
-Scene scene("./res/", "cornell-scene.obj", "./res/textures/");
+Scene scene("./res/", "spacesuite.obj", "./res/textures/");
+//Scene scene("./res/", "cornell-scene.obj", "./res/textures/");
 //Scene scene("./res/", "cards.obj", "./res/textures/");
 Camera camera({interactive_width, interactive_height}, {aspect_width <= aspect_height ? sensor_size :  sensor_size * aspect_width / aspect_height,  aspect_height <= aspect_width ? sensor_size : sensor_size * aspect_height / aspect_width }, 50.0f, 1.4f);
 glm::vec3 up(0.0f, 1.0f, 0.0f);
@@ -101,7 +101,7 @@ void key_down(unsigned char key, int x, int y)
 			render_state = INTERACTIVE;
 		}
 	}
-	if(key == 13)
+	else if(key == 13)
 	{
 		if(render_state == INTERACTIVE) render_state = PREVIEW;
 		if(render_state == COMPLETE)
@@ -111,7 +111,7 @@ void key_down(unsigned char key, int x, int y)
 			render_state = INTERACTIVE;
 		}
 	}
-	if(key == 'f')
+	else if(key == 'f')
 	{
 		focus = !focus;
 		if(focus)
@@ -124,10 +124,18 @@ void key_down(unsigned char key, int x, int y)
 			glutSetCursor(GLUT_CURSOR_INHERIT);
 		}
 	}
-	if(key > '0' && key <= '9')
+	else if(key > '0' && key <= '9')
 	{
-		reset_accumulation = true;
 		interactive_mode = (key - '1') % PathTracer::NUM_MODES;
+		reset_accumulation = true;
+	}
+	else if(key == '-')
+	{
+		if(samples > 1) samples /= 2;
+	}
+	else if(key == '=')
+	{
+		if(samples < 4096) samples *= 2;
 	}
 
 	if(!key_state[key])
@@ -182,8 +190,7 @@ void mouse_wheel(int button, int dir, int x, int y)
 	}
 	else if (key_state['q'])
 	{
-		if (dir > 0 && samples < 4096) samples *= 2;
-		if (dir < 0 && samples > 1)    samples /= 2;
+
 	}
 	else
 	{

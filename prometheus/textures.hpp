@@ -5,22 +5,22 @@
 class LDRTexture
 {
 private:
-	struct alignas(4) Texel
+	union Texel
 	{
-		uint8_t r;
-		uint8_t g;
-		uint8_t b;
-		uint8_t a;
+		uint8_t channel[8];
+		uint64_t raw;
 	};
 
-	Texel* _pixels{nullptr};
+	std::vector<Texel> _texels;
 	int _width{0};
 	int _height{0};
+	int _comp{0};
 
-	glm::vec3 read(const glm::ivec2& iuv) const
+	__m256 read(const glm::ivec2& iuv) const
 	{
 		uint i = iuv.y * _width + iuv.x;
-		return glm::vec3(_pixels[i].r, _pixels[i].g, _pixels[i].b) * (1.0f / 255.0f);
+		__m128i _texel = _mm_loadu_si64(&_texels[i].raw);
+		return  _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_texel)), _mm256_set1_ps((1.0f / 255.0f)));
 	}
 
 	glm::ivec2 get_nearest(const glm::vec2& uv) const
@@ -31,54 +31,79 @@ private:
 		return  iuv;
 	}
 
-	glm::vec3 read_nearest(const glm::vec2& uv) const
+	__m256 read_nearest(const glm::vec2& uv) const
 	{
-		glm::vec3 v = read(get_nearest(uv));
-		return v;
+		return read(get_nearest(uv));
 	}
 
 public:
+	LDRTexture() = default;
 	LDRTexture(std::string filename)
 	{
 		printf("Loading: %s\r", filename.c_str());
-		int comp;
 		stbi_set_flip_vertically_on_load(true);
-		_pixels = (Texel*)stbi_load(filename.c_str(), &_width, &_height, &comp, STBI_rgb_alpha);
-		if(_pixels) printf("Loaded: %s \n", filename.c_str());
-		else        printf("Failed: %s \n", filename.c_str());
+
+		stbi_uc* data = stbi_load(filename.c_str(), &_width, &_height, &_comp, 0);
+		if(data)
+		{
+			_texels.resize(_width * _height);
+			for(uint i = 0; i < _width * _height; ++i)
+				for(uint c = 0; c < _comp; ++c)
+					_texels[i].channel[c] = data[i * _comp + c];
+
+			stbi_image_free(data);
+			printf("Loaded: %s \n", filename.c_str());
+		}
+		else printf("Failed: %s \n", filename.c_str());
 	}
 
 	LDRTexture(const LDRTexture& other)
 	{
 		_width = other._width;
 		_height = other._height;
-		_pixels = (Texel*)malloc(sizeof(Texel) * _width * _height);
-		if(_pixels && other._pixels)
-			std::memcpy(_pixels, other._pixels, sizeof(Texel) * _width * _height);
+		_comp = other._comp;
+		_texels = other._texels;
+	}
+
+	void add(const LDRTexture& other, uint channel)
+	{
+		if(_comp == 0)
+		{
+			_width = other._width;
+			_height = other._height;
+			_texels.resize(other._texels.size());
+		}
+		
+		for(uint i = 0; i < _width * _height; ++i)
+			for(uint c = 0; c < other._comp; ++c)
+				_texels[i].channel[channel + c] = other._texels[i].channel[c];
+
+		_comp += other._comp;
 	}
 
 	~LDRTexture()
 	{
-		if(_pixels)
-			free(_pixels);
+
 	}
 
-	glm::vec3 sample(const glm::vec2& uv) const
+	__m256 sample(const glm::vec2& uv) const
 	{
-		if(_width == 0 && _height == 0) return glm::vec3(0.0f);
+		if(_width == 0 && _height == 0) return _mm256_set1_ps(0.0f);
 		if(_width == 1 && _height == 1) return read({0, 0});
 
 		glm::vec2 _uv  = glm::mod(uv, glm::vec2(1.0f)) * glm::vec2(_width, _height);
-		glm::vec3 s00 = read_nearest(_uv + glm::vec2(-0.5f, -0.5f));
-		glm::vec3 s10 = read_nearest(_uv + glm::vec2(0.5f, -0.5f));
-		glm::vec3 s01 = read_nearest(_uv + glm::vec2(-0.5f, 0.5f));
-		glm::vec3 s11 = read_nearest(_uv + glm::vec2(0.5f, 0.5f));
 
-		glm::vec2 ic = glm::fract(_uv + glm::vec2(0.5f));
-		glm::vec3 s0 = glm::mix(s00, s01, ic.y);
-		glm::vec3 s1 = glm::mix(s10, s11, ic.y);
+		__m256 s00 = read_nearest(_uv + glm::vec2(-0.5f, -0.5f));
+		__m256 s10 = read_nearest(_uv + glm::vec2(0.5f, -0.5f));
+		__m256 s01 = read_nearest(_uv + glm::vec2(-0.5f, 0.5f));
+		__m256 s11 = read_nearest(_uv + glm::vec2(0.5f, 0.5f));
 
-		return glm::mix(s0, s1, ic.x);
+		glm::vec2 ic1 = glm::fract(_uv + glm::vec2(0.5f));
+		glm::vec2 ic0 = 1.0f - ic1;
+
+		__m256 s0 = _mm256_fmadd_ps(s00, _mm256_set1_ps(ic0.y), _mm256_mul_ps(s01, _mm256_set1_ps(ic1.y)));
+		__m256 s1 = _mm256_fmadd_ps(s10, _mm256_set1_ps(ic0.y), _mm256_mul_ps(s11, _mm256_set1_ps(ic1.y)));
+		return _mm256_fmadd_ps(s0, _mm256_set1_ps(ic0.x), _mm256_mul_ps(s1, _mm256_set1_ps(ic1.x)));
 	}
 };
 
@@ -154,14 +179,5 @@ public:
 		glm::vec3 s0 = glm::mix(s00, s01, ic.y);
 		glm::vec3 s1 = glm::mix(s10, s11, ic.y);
 		return  glm::mix(s0, s1, ic.x);
-	}
-
-	glm::vec3 sample_bulb(const glm::vec2& uv)
-	{
-		glm::vec2 _uv = uv * glm::vec2(_width, _height);
-		glm::vec2 d = glm::fract(_uv - glm::vec2(0.5f));
-		if(glm::length2(d) > (0.2)) return glm::vec3(0.0f);
-		else                        return read_nearest(_uv);
-
 	}
 };

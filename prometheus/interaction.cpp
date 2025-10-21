@@ -168,6 +168,16 @@ glm::vec3 Interaction::reflectance(const glm::vec3& wo, const glm::vec3& wi) con
 	}
 }
 
+float Interaction::radiance(uint lambda) const
+{
+	return glm::dot(radiance(), bias_rgb[lambda]) * d65[lambda];
+}
+
+float Interaction::reflectance(const glm::vec3& wo, const glm::vec3& wi, uint lambda) const
+{
+	return glm::dot(reflectance(wo, wi), bias_rgb[lambda]);
+}
+
 Interaction::Sample Interaction::sample(const glm::vec3& wo, RandomNumberGenerator& rng) const
 {
 	Sample s;

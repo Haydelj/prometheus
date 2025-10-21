@@ -247,7 +247,13 @@ bool Mesh::load_obj(const char* file_path)
 	{
 		std::size_t operator()(const Key& k) const
 		{
-			return (std::size_t)k.vi << 42 ^ (std::size_t)k.ti << 21 ^ (std::size_t)k.ni;
+			uint64_t z = (std::size_t)k.vi << 42 ^ (std::size_t)k.ti << 21 ^ (std::size_t)k.ni;
+			z ^= z >> 30;
+			z *= 0xBF58476D1CE4E5B9;
+			z ^= z >> 27;
+			z *= 0x94D049BB133111EB;
+			z ^= z >> 31;
+			return z;
 		}
 	};
 
@@ -289,7 +295,9 @@ bool Mesh::load_obj(const char* file_path)
 
 	//orthagnalize and normalize tangents
 	for(uint i = 0; i < tangents.size(); ++i)
+	{
 		tangents[i] = glm::normalize(tangents[i]);
+	}
 
 	printf("Loaded: %s \n", file_path);
 	return true;

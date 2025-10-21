@@ -9,7 +9,7 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 	std::vector<glm::vec3> radiances;
 	for(uint i = 0; i < mesh.size(); ++i)
 	{
-		SurfaceMaterial mat = surface_materials[mesh.material_indices[i]];
+		const SurfaceMaterial& mat = surface_materials[mesh.material_indices[i]];
 		if(mat.model == EMISIVE) radiances.push_back(mat.color);
 		else                     radiances.push_back(glm::vec3(0.0f));
 	}
@@ -402,38 +402,20 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 			if(data[index - 2] == 'd') //map_Kd
 			{
 				std::string str = swap_path(read_str(data, index), texture_path);
-				if (texture_index_map.find(str) == texture_index_map.end())
-				{
-					texture_index_map[str] = textures.size();
-					textures.emplace_back(str);
-				}
-
+				surface_materials.back().texture.add(LDRTexture(str), 0);
 				surface_materials.back().use_cm = 1;
-				surface_materials.back().cm_index = texture_index_map[str];
 			}
 			else if(data[index - 2] == 's') //map_Ns
 			{
 				std::string str = swap_path(read_str(data, index), texture_path);
-				if (texture_index_map.find(str) == texture_index_map.end())
-				{
-					texture_index_map[str] = textures.size();
-					textures.emplace_back(str);
-				}
-
+				surface_materials.back().texture.add(LDRTexture(str), 3);
 				surface_materials.back().use_rm = 1;
-				surface_materials.back().rm_index = texture_index_map[str];
 			}
 			else if(data[index - 2] == 'l') //map_refl
 			{
 				std::string str = swap_path(read_str(data, index), texture_path);
-				if(texture_index_map.find(str) == texture_index_map.end())
-				{
-					texture_index_map[str] = textures.size();
-					textures.emplace_back(str);
-				}
-
+				surface_materials.back().texture.add(LDRTexture(str), 7);
 				surface_materials.back().use_mm = 1;
-				surface_materials.back().mm_index = texture_index_map[str];
 			}
 			else if (data[index - 2] == 'p') //map_Bump
 			{
@@ -444,14 +426,8 @@ bool Scene::load_mtl(std::string file_path, std::string texture_path)
 				}
 
 				std::string str = swap_path(read_str(data, index), texture_path);
-				if (texture_index_map.find(str) == texture_index_map.end())
-				{
-					texture_index_map[str] = textures.size();
-					textures.emplace_back(str);
-				}
-			
+				surface_materials.back().texture.add(LDRTexture(str), 4);
 				surface_materials.back().use_nm = 1;
-				surface_materials.back().nm_index = texture_index_map[str];
 			}
 			break;
 		}
@@ -534,14 +510,16 @@ Interaction Scene::get_interaction(const Ray& ray, const Hit& hit)
 		glm::vec3 bc(hit.bc[0], hit.bc[1], 1.0f - hit.bc[0] - hit.bc[1]);
 
 		uint mi = mesh.material_indices[hit.id];
-		SurfaceMaterial material = surface_materials[mi];
+		const SurfaceMaterial& material = surface_materials[mi];
 		interaction.type = material.model;
 
+		__m256 s;
 		glm::vec2 uv(0.0f);
 		if(material.use_cm || material.use_nm || material.use_rm || material.use_mm)
 		{
 			glm::uvec3 ti = mesh.tex_coord_indices[hit.id];
 			uv = mesh.tex_coords[ti[0]] * bc[0] + mesh.tex_coords[ti[1]] * bc[1] + mesh.tex_coords[ti[2]] * bc[2];
+			s = material.texture.sample(uv);
 		}
 		
 		glm::uvec3 ni = mesh.normal_indices[hit.id];
@@ -555,7 +533,7 @@ Interaction Scene::get_interaction(const Ray& ray, const Hit& hit)
 			t = glm::normalize(t - n * glm::dot(t, n));
 			glm::vec3 b = glm::cross(n, t);
 			glm::mat3 tbn(t, b, n);
-			interaction.n = tbn * glm::normalize(textures[material.nm_index].sample(uv) * 2.0f - 1.0f);
+			interaction.n = tbn * glm::normalize(glm::vec3(s.m256_f32[4], s.m256_f32[5], s.m256_f32[6]) * 2.0f - 1.0f);
 		}
 
 		if(!hit.ff) interaction.n = -interaction.n;
@@ -572,11 +550,17 @@ Interaction Scene::get_interaction(const Ray& ray, const Hit& hit)
 			interaction.metalness = material.metalness;
 			if(material.use_cm)
 			{
-				interaction.color = textures[material.cm_index].sample(uv);
-				interaction.color *= interaction.color; //aprox gamma
+				__m256 s2 = _mm256_mul_ps(s, s);
+				interaction.color = glm::vec3(s2.m256_f32[0], s2.m256_f32[1], s2.m256_f32[2]);
 			}
-			if(material.use_rm) interaction.roughness = textures[material.rm_index].sample(uv)[0];
-			if(material.use_mm) interaction.metalness = textures[material.mm_index].sample(uv)[0];
+			if(material.use_rm)
+			{
+				interaction.roughness = s.m256_f32[3];
+			}
+			if(material.use_mm)
+			{
+				interaction.metalness = s.m256_f32[7];
+			}
 			interaction.ior_o = 1.0f;
 			interaction.ior_i = material.ior;
 			interaction.roughness = glm::max(0.01f, interaction.roughness);
@@ -592,7 +576,11 @@ Interaction Scene::get_interaction(const Ray& ray, const Hit& hit)
 		else
 		{
 			interaction.color = material.color;
-			if(material.use_cm) interaction.color = textures[material.cm_index].sample(uv);
+			if(material.use_cm)
+			{
+				__m256 s2 = _mm256_mul_ps(s, s);
+				interaction.color = glm::vec3(s2.m256_f32[0], s2.m256_f32[1], s2.m256_f32[2]);
+			}
 		}
 	}
 	else

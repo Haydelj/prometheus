@@ -42,6 +42,10 @@ struct Interaction
 
 	glm::vec3 radiance() const;
 	glm::vec3 reflectance(const glm::vec3& wo, const glm::vec3& wi) const;
+
+	float radiance(uint lambda) const;
+	float reflectance(const glm::vec3& wo, const glm::vec3& wi, uint lambda) const;
+
 	Sample sample(const glm::vec3& wo, RandomNumberGenerator& rng) const;
 	float pdf(const glm::vec3& wo, const glm::vec3& wi) const;
 };
