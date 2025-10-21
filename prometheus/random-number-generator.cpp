@@ -64,12 +64,22 @@ glm::vec3 RandomNumberGenerator::sample_sphere()
 
 float RandomNumberGenerator::sample_gaussian()
 {
+	return sample_gaussian_2d().x;
+}
+
+glm::vec2 RandomNumberGenerator::sample_gaussian_2d()
+{
 	float u1 = 0.0f, u2 = 0.0f;
-	while (u1 == 0.0f || u2 == 0.0f) {
-		u1 = randf();
-		u2 = randf();
-	}
-	return fast_sqrtf(-2.0f * logf(u1)) * cosf(2.0f * PI_F * u2);
+	while(u1 == 0.0f) u1 = randf();
+	while(u2 == 0.0f) u2 = randf();
+	float r = fast_sqrtf(-2.0f * fast_lnf(u1));
+	float t = 2.0f * PI_F * u2;
+	return glm::vec2(std::cos(t), std::sin(t)) * r;
+}
+
+glm::vec2 RandomNumberGenerator::sample_aperature()
+{
+	return randv2();
 }
 
 uint RandomNumberGenerator::sample_cdf(const std::vector<float>& cdf)

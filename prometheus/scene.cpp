@@ -21,7 +21,7 @@ Scene::Scene(std::string file_path, std::string file_name, std::string texture_p
 	printf("\n");
 
 	volume_materials.resize(16);
-	volume.density = 0.03f;
+	volume.density = 0.0f;
 	volume.rcp_density = 1.0f / volume.density;
 	volume.id = 0xfffffff0;
 	volume_materials[0].model = MEI;

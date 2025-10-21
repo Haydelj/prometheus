@@ -62,10 +62,10 @@ void Camera::set_aperature(float aperture)
 Ray Camera::generate_ray(const glm::uvec2& pixel_pos, RandomNumberGenerator* rng, bool sample_pxiel, bool sample_aperature)
 {
 
-	glm::vec2 uv = (glm::vec2(pixel_pos) + (rng && sample_pxiel ? rng->randv2() : glm::vec2(0.5f))) / glm::vec2(res) * glm::vec2(2.0f) - glm::vec2(1.0f);
+	glm::vec2 uv = (glm::vec2(pixel_pos) + (rng && sample_pxiel ? rng->sample_gaussian_2d() * 0.5f + 0.5f : glm::vec2(0.5f))) / glm::vec2(res) * glm::vec2(2.0f) - glm::vec2(1.0f);
 	uv *= glm::vec2(1.0f, -1.0f) * _focal_plane_size;
 
-	glm::vec2 appurature_sample = (rng && sample_aperature ? rng->sample_circle() * _effective_aperture_size : glm::vec2(0.0f));
+	glm::vec2 appurature_sample = (rng && sample_aperature ? rng->sample_aperature() * _effective_aperture_size : glm::vec2(0.0f));
 	glm::vec3 appurature_offset = _x * appurature_sample.x + _y * appurature_sample.y;
 
 	Ray ray;
