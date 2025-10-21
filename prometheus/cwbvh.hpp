@@ -84,6 +84,7 @@ public:
 	std::vector<Node> nodes;
 
 public:
+	CWBVH() = default;
 	CWBVH(Mesh& mesh, const char* cache_path = "")
 	{
 		BVH::BuildArgs args;
@@ -325,23 +326,7 @@ inline static __m256 intersect(const CWBVH::Node& node, const glm::vec3& ood, co
 	return hit_t;
 }
 
-inline bool intersect(const CWBVH::Node& node, const Ray& ray, Hit& hit, uint flags) noexcept
-{
-	bool is_hit = false;
-	for(uint i = 0; i < node.prim_cnt; ++i)
-	{
-		Triangle tri(node.vrts[node.inds[i * 3 + 0]], node.vrts[node.inds[i * 3 + 1]], node.vrts[node.inds[i * 3 + 2]]);
-		if(intersect(tri, ray, hit, flags))
-		{
-			hit.id = node.prim_id + i;
-			if(flags & ACCEPT_FIRST) return true;
-			is_hit = true;
-		}
-	}
-	return is_hit;
-}
-
-inline bool intersect(const CWBVH::Node* packed_nodes, const Ray& ray, Hit& hit, uint flags = 0)
+inline bool intersect(const CWBVH& bvh, const Ray& ray, Hit& hit, uint flags = 0)
 {
 	struct NodeStackEntry
 	{
@@ -370,7 +355,7 @@ inline bool intersect(const CWBVH::Node* packed_nodes, const Ray& ray, Hit& hit,
 		NodeStackEntry current_entry = node_stack[--node_stack_size];
 		if(current_entry.hit_t >= hit.t) continue;
 
-		const CWBVH::Node node = packed_nodes[current_entry.index];
+		const CWBVH::Node node = bvh.nodes[current_entry.index];
 		if(node.is_int)
 		{
 			const uint insert_depth = node_stack_size;
@@ -394,9 +379,16 @@ inline bool intersect(const CWBVH::Node* packed_nodes, const Ray& ray, Hit& hit,
 		}
 		else
 		{
-			if(intersect(node, ray, hit, flags))
-				if(flags & ACCEPT_FIRST) return true;
-				else                   is_hit = true;
+			for(uint i = 0; i < node.prim_cnt; ++i)
+			{
+				Triangle tri(node.vrts[node.inds[i * 3 + 0]], node.vrts[node.inds[i * 3 + 1]], node.vrts[node.inds[i * 3 + 2]]);
+				if(intersect(tri, ray, hit, flags))
+				{
+					hit.id = node.prim_id + i;
+					if(flags & ACCEPT_FIRST) return true;
+					is_hit = true;
+				}
+			}
 		}
 	}
 	while(node_stack_size);
