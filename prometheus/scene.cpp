@@ -1,7 +1,7 @@
 #include "scene.hpp"
 
 Scene::Scene(std::string file_path, std::string file_name, std::string texture_path, std::string ev_file_path) : 
-	mesh(file_path, file_name), ev_map(ev_file_path)
+	mesh(file_path, file_name), ev_map(glm::vec3(0.3f))
 {
 	if(mesh.mtl_lib != "") load_mtl((file_path + mesh.mtl_lib).c_str(), texture_path);
 	printf("\n");
@@ -537,7 +537,7 @@ Interaction Scene::get_interaction(const Ray& ray, const Hit& hit)
 		}
 
 		if(!hit.ff) interaction.n = -interaction.n;
-		interaction.n = fix_normal(-ray.d, interaction.n);
+		//interaction.n = fix_normal(-ray.d, interaction.n);
 
 		if(interaction.type == EMISIVE)
 		{

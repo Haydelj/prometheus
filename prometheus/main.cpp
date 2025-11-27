@@ -17,12 +17,13 @@ const uint interactive_size = final_size / 16;
 const uint interactive_width  = static_cast<uint>(sqrt(interactive_size * aspect_width / aspect_height) / 16 + 0.5f) * 16;
 const uint interactive_height = static_cast<uint>((interactive_width * aspect_height / aspect_width) / 16 + 0.5f) * 16;
 
-Scene scene("./res/", "porsche964-2.obj", "./res/textures/", "./res/textures/autoshop_01_8k.hdr");
+//Scene scene("./res/", "porsche964-2.obj", "./res/textures/", "./res/textures/autoshop_01_8k.hdr");
 //Scene scene("./res/", "v8.obj", "./res/textures/");
 //Scene scene("./res/", "s-91x-pegasus.obj", "./res/textures/");
 //Scene scene("./res/", "spacesuite.obj", "./res/textures/");
 //Scene scene("./res/", "cornell-box.obj", "./res/textures/");
 //Scene scene("./res/", "cards.obj", "./res/textures/");
+Scene scene("./res/", "tpr.obj", "./res/textures/");
 Camera camera({interactive_width, interactive_height}, {aspect_width <= aspect_height ? sensor_size :  sensor_size * aspect_width / aspect_height,  aspect_height <= aspect_width ? sensor_size : sensor_size * aspect_height / aspect_width }, 50.0f, 1.4f);
 glm::vec3 up(0.0f, 1.0f, 0.0f);
 PathTracer path_tracer(&scene, &camera);
@@ -32,7 +33,7 @@ std::string dng_name = "out.dng";
 float camera_rotation = 0.0f;
 float camera_inclination = 0.0f;
 float camera_focal_distance = 5.0f;
-glm::vec3 camera_position(0.0f, 1.0f, -0.1f);
+glm::vec3 camera_position(0.0f, 1.0f, 5.0f);
 
 bool key_state[256];
 std::chrono::steady_clock::time_point key_press_time[256];
