@@ -286,29 +286,29 @@ inline bool intersect(const Triangle& tri, const Ray& ray, Hit& hit, uint flags)
 	hit.gn = glm::normalize(hit.ff ? gn : -gn);
 	return true;
 #else
-	glm::vec3 e0 = tri.vrts[1] - tri.vrts[2];//2,2
-	glm::vec3 e1 = tri.vrts[0] - tri.vrts[2];//2
+	glm::vec3 e0 = tri.vrts[2] - tri.vrts[1];
+	glm::vec3 e1 = tri.vrts[0] - tri.vrts[2];
+	glm::vec3 r1 = glm::cross(e0, ray.d);
+	float det = glm::dot(e1, r1);
+	if((abs(det) < 1.0e-6f) || ((flags & CULL_BACK) && det < 0.0f) || ((flags & CULL_FRONT) && det > 0.0f)) return false;
+	float rcp_det = 1.0f / det;
 
-	glm::vec3 r1 = glm::cross(ray.d, e0);//4, 6
-	float denom = glm::dot(e1, r1);//6, 12
-	glm::vec3 s = ray.o - tri.vrts[2]; //2
-	float b1 = glm::dot(s, r1);//2, 16
-	if(b1 < 0.0f || b1 > denom) return false;
+
+	glm::vec3 s = ray.o - tri.vrts[2]; 
+	float b0 = glm::dot(s, r1) * rcp_det;
+	if(b0 < 0.0f || b0 > 1.0f) return false;
 
 	glm::vec3 r2 = glm::cross(s, e1);
-	float b2 = glm::dot(ray.d, r2);
-	if(b2 < 0.0f || (b2 + b1) > denom) return false;
+	float b1 = glm::dot(ray.d, r2) * rcp_det;
+	if(b1 < 0.0f || (b1 + b0) > 1.0f) return false;
 
-	float rcp_denom = 1.0f / denom; //2, 14
-	float t = glm::dot(e0, r2) * rcp_denom;
-	if(t < ray.t_min || t > hit.t) return false;
+	float t = -glm::dot(e0, r2) * rcp_det;
+	if(t < ray.t_min || t >= hit.t) return false;
 
-	glm::vec3 gn = glm::normalize(glm::cross(e1, e0));
-	float gn_dot_d = glm::dot(gn, ray.d);
-
-	hit.ff = gn_dot_d <= 0.0f;
+	glm::vec3 gn = glm::normalize(glm::cross(e0, e1));
+	hit.ff = det > 0.0f;
 	hit.gn = hit.ff ? gn : -gn;
-	hit.bc = glm::vec2(b1, b2) * rcp_denom; 
+	hit.bc = glm::vec2(b0, b1);
 	hit.t = t;
 	return true;
 #endif
