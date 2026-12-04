@@ -399,3 +399,4 @@ FodyWeavers.xsd
 /prometheus/res
 /prometheus/VTune Profiler Results/prometheus
 /GPUCache
+/prometheus/dlls/OpenImageDenoise.dll
